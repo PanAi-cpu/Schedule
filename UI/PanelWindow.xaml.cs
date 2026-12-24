@@ -1,0 +1,1443 @@
+using System.Diagnostics;
+using System.Text;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Documents;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Threading;
+using TodayPanel.Models;
+using TodayPanel.Native;
+using TodayPanel.Services;
+using TodayPanel.UI.Views;
+using Ellipse = System.Windows.Shapes.Ellipse;
+using Shape = System.Windows.Shapes.Shape;
+using ShapesPath = System.Windows.Shapes.Path;
+
+namespace TodayPanel.UI;
+
+public enum CollapseReason { Esc, MouseLeave, Deactivated, Programmatic }
+
+public partial class PanelWindow : Window
+{
+    const double Pad = 16;
+    const double DetailWidth = 720;
+    const double DetailMaxRatio = 0.80;
+    const double TodayMaxRatio = 0.60;
+    const double RowH = 34;
+    const double FoldRowH = 30;
+    const double HeaderBlockH = 44;
+    const double FooterBlockH = 42;
+    const double NoticeBlockH = 40;
+    const double ListPadH = 6;
+
+    enum Layer { Today, Detail }
+    enum DetailTab { Week = 0, Month = 1, Year = 2 }
+
+    readonly TaskStore _store;
+    readonly AppSettings _settings;
+    IntPtr _hwnd;
+    bool _isOpen;
+    bool _closing;
+    Layer _layer = Layer.Today;
+    DetailTab _tab = DetailTab.Week;
+    DateOnly _viewDate = DateOnly.FromDateTime(DateTime.Now);
+    DateOnly _focusDate = DateOnly.FromDateTime(DateTime.Now);
+    bool _viewIsToday = true;
+    string? _selectedId;
+    string? _editingId;
+    TextBox? _editBox;
+    IntPtr _prevForeground;
+    bool _noticeVisible;
+    bool _noticeDismissed;
+    bool _forceShowAll;
+    double _panelW;
+    double _panelH;
+    bool _acrylic;
+    bool _awaitingReenter;
+
+    readonly List<TaskItem> _visibleTasks = new();
+    readonly Dictionary<string, Border> _rowByTaskId = new();
+
+    readonly DispatcherTimer _leaveTimer;
+    readonly DispatcherTimer _reenterTimer;
+    readonly DispatcherTimer _clockTimer;
+    readonly Stopwatch _showAge = new();
+    DispatcherTimer? _sizeTimer;
+    Stopwatch? _sizeSw;
+    double _sizeW0, _sizeH0, _sizeW1, _sizeH1;
+    int _sizeDur;
+
+    readonly WeekView _week;
+    readonly MonthView _month;
+    readonly YearView _year;
+
+    public event Action? Shown;
+    public event Action? Collapsed;
+    public bool IsOpen => _isOpen;
+    double TodayW => _settings.PanelWidthPx;
+
+    public PanelWindow(TaskStore store, AppSettings settings)
+    {
+        _store = store;
+        _settings = settings;
+        InitializeComponent();
+        _panelW = settings.PanelWidthPx;
+        _panelH = 200;
+
+        _leaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(settings.CollapseDelayMs) };
+        _leaveTimer.Tick += (_, _) => { _leaveTimer.Stop(); MaybeCollapseOnLeave(); };
+
+        // 从详细层切回今日层后面板变小、指针落在面板外：等指针重新进入面板（或超时 4 秒）再恢复“移出收起”
+        _reenterTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+        _reenterTimer.Tick += (_, _) =>
+        {
+            _reenterTimer.Stop();
+            _awaitingReenter = false;
+            if (_isOpen && !IsCursorOverPanel() && !IsTyping && !_leaveTimer.IsEnabled) StartLeaveTimer();
+        };
+
+        _clockTimer = new DispatcherTimer();
+        _clockTimer.Tick += (_, _) => { _clockTimer.Stop(); UpdateClock(); UpdateNowLine(); RescheduleClock(); };
+
+        _week = new WeekView(DetailWidth - 32);
+        _month = new MonthView();
+        _year = new YearView();
+        _week.Visibility = Visibility.Collapsed;
+        _month.Visibility = Visibility.Collapsed;
+        _year.Visibility = Visibility.Collapsed;
+        ViewHost.Children.Add(_week);
+        ViewHost.Children.Add(_month);
+        ViewHost.Children.Add(_year);
+
+        _week.TaskClicked += OnWeekTaskClicked;
+        _month.DayClicked += OnMonthDayClicked;
+        _year.MonthClicked += OnYearMonthClicked;
+
+        _store.Changed += OnStoreChanged;
+        SystemTheme.Changed += OnThemeChanged;
+
+        SourceInitialized += (_, _) =>
+        {
+            _hwnd = new WindowInteropHelper(this).Handle;
+            long ex = NativeMethods.GetWindowLongPtr(_hwnd, NativeMethods.GWL_EXSTYLE).ToInt64();
+            ex |= NativeMethods.WS_EX_TOOLWINDOW;
+            NativeMethods.SetWindowLongPtr(_hwnd, NativeMethods.GWL_EXSTYLE, (IntPtr)ex);
+            ApplyBackdrop();
+        };
+
+        Surface.MouseEnter += (_, _) =>
+        {
+            _leaveTimer.Stop();
+            _awaitingReenter = false;
+            _reenterTimer.Stop();
+        };
+        Surface.MouseLeave += (_, _) => OnSurfaceMouseLeave();
+        QuickInput.LostKeyboardFocus += (_, _) =>
+        {
+            if (_isOpen && _layer == Layer.Today && !_awaitingReenter && !IsCursorOverPanel() && !IsTyping) StartLeaveTimer();
+        };
+    }
+
+    // ======================= 生命周期 =======================
+
+    /// <summary>启动时预热一次（隐藏不销毁），保证首次唤起的首帧延迟。</summary>
+    public void WarmUp()
+    {
+        if (_hwnd == IntPtr.Zero) new WindowInteropHelper(this).EnsureHandle();
+        ShowActivated = false;
+        Opacity = 0.01;
+        Show();
+        Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+        {
+            if (!_isOpen && !_closing)
+            {
+                Hide();
+                Opacity = 1;
+                ShowActivated = true;
+            }
+        }));
+    }
+
+    public void ShowPanel()
+    {
+        if (_isOpen || _closing) return;
+        var sw = Stopwatch.StartNew();
+
+        _isOpen = true;
+        _prevForeground = CapturePreviousForeground();
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        _viewDate = today;
+        _focusDate = today;
+        _viewIsToday = true;
+        _selectedId = null;
+        _editingId = null;
+        _editBox = null;
+        _forceShowAll = false;
+        _awaitingReenter = false;
+        _reenterTimer.Stop();
+        _layer = Layer.Today;
+        _tab = DetailTab.Week;
+
+        TodayLayer.Visibility = Visibility.Visible;
+        DetailLayer.Visibility = Visibility.Collapsed;
+        TodayLayer.Opacity = 1;
+        DetailLayer.Opacity = 1;
+
+        RefreshNotice();
+        double h = RefreshTodayList();
+        SlideTransform.BeginAnimation(TranslateTransform.YProperty, null);
+        SlideHost.BeginAnimation(OpacityProperty, null);
+        SlideTransform.Y = -26;
+        SlideHost.Opacity = 0;
+        ApplyPanelSize(TodayW, h);
+
+        _showAge.Restart();
+        Show();
+        Activate();
+        bool self = ForceForeground(_hwnd);
+        FocusSelf();
+        // 焦点/前台可能在激活完成后被“恢复上次焦点/上一窗口激活”覆盖，下一拍再补一次
+        Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+        {
+            if (!_isOpen) return;
+            if (NativeMethods.GetForegroundWindow() != _hwnd) ForceForeground(_hwnd);
+            if (_layer == Layer.Today && !IsTyping) FocusSelf();
+        }));
+        StartClock();
+        BeginShowAnimation();
+        {
+            var fgNow = NativeMethods.GetForegroundWindow();
+            Diag.Log($"show: fgIsSelf={(fgNow == _hwnd)} (force={self}) fgCls={ClassOfWindow(fgNow)}");
+        }
+
+        Shown?.Invoke();
+        Diag.Log($"show prepared in {sw.ElapsedMilliseconds}ms");
+        var showSw = sw;
+        EventHandler? onRendering = null;
+        onRendering = (_, _) =>
+        {
+            CompositionTarget.Rendering -= onRendering;
+            if (_isOpen) Diag.Log($"first frame after show: {showSw.ElapsedMilliseconds}ms");
+        };
+        CompositionTarget.Rendering += onRendering;
+    }
+
+    public void ToggleFromTray()
+    {
+        if (_isOpen)
+        {
+            Collapse(CollapseReason.Programmatic);
+        }
+        else if (!_closing)
+        {
+            ShowPanel();
+        }
+    }
+
+    public void Collapse(CollapseReason reason)
+    {
+        if (!_isOpen) return;
+        _isOpen = false;
+        _closing = true;
+        _leaveTimer.Stop();
+        _clockTimer.Stop();
+        _sizeTimer?.Stop();
+
+        SlideTransform.BeginAnimation(TranslateTransform.YProperty, null);
+        SlideHost.BeginAnimation(OpacityProperty, null);
+        double y0 = SlideTransform.Y;
+        double o0 = SlideHost.Opacity;
+
+        var ease = new CubicEase { EasingMode = EasingMode.EaseIn };
+        var dur = TimeSpan.FromMilliseconds(90);
+        var animY = new DoubleAnimation(y0, -20, dur) { EasingFunction = ease };
+        var animO = new DoubleAnimation(o0, 0, dur);
+        animO.Completed += (_, _) => FinishCollapse(reason);
+        SlideTransform.BeginAnimation(TranslateTransform.YProperty, animY);
+        SlideHost.BeginAnimation(OpacityProperty, animO);
+    }
+
+    void FinishCollapse(CollapseReason reason)
+    {
+        SlideTransform.BeginAnimation(TranslateTransform.YProperty, null);
+        SlideHost.BeginAnimation(OpacityProperty, null);
+        SlideTransform.Y = 0;
+        SlideHost.Opacity = 1;
+
+        var prev = _prevForeground;
+        _prevForeground = 0;
+        // 只有因为“主动收起”（Esc / 移出 / 托盘）才把焦点还给唤起前的窗口；
+        // 因点击别处而失焦时，前台已经是用户点的那个窗口，不再抢焦点。原窗口已关闭时静默。
+        // 必须在 Hide() 之前归还：此时本进程仍是前台，SetForegroundWindow 才不会被前台锁拒绝。
+        if (reason is CollapseReason.Esc or CollapseReason.MouseLeave or CollapseReason.Programmatic)
+        {
+            if (prev != IntPtr.Zero && prev != _hwnd && NativeMethods.IsWindow(prev) && NativeMethods.IsWindowVisible(prev))
+                ForceForeground(prev);
+        }
+
+        Hide();
+        try
+        {
+            // 忘掉上次的焦点元素，避免下次唤起时 WPF 把焦点恢复到快捷输入框
+            Keyboard.ClearFocus();
+            FocusManager.SetFocusedElement(this, null);
+        }
+        catch
+        {
+            // ignore
+        }
+
+        // 还原到首次打开的状态，但只隐藏不销毁
+        _layer = Layer.Today;
+        _tab = DetailTab.Week;
+        _editingId = null;
+        _editBox = null;
+        _selectedId = null;
+        _viewDate = DateOnly.FromDateTime(DateTime.Now);
+        _viewIsToday = true;
+        TodayLayer.Visibility = Visibility.Visible;
+        DetailLayer.Visibility = Visibility.Collapsed;
+        if (QuickInput.Text.Length > 0) QuickInput.Text = "";
+        _awaitingReenter = false;
+        _reenterTimer.Stop();
+
+        _closing = false;
+        Diag.Log($"collapsed reason={reason}");
+        Collapsed?.Invoke();
+    }
+
+    public void ForceClose()
+    {
+        _isOpen = false;
+        _closing = false;
+        _leaveTimer.Stop();
+        _reenterTimer.Stop();
+        _clockTimer.Stop();
+        _sizeTimer?.Stop();
+        _store.Changed -= OnStoreChanged;
+        SystemTheme.Changed -= OnThemeChanged;
+        Close();
+    }
+
+    // ======================= 动画与尺寸 =======================
+
+    void ApplyPanelSize(double w, double h)
+    {
+        _panelW = w;
+        _panelH = h;
+        SlideHost.Width = w;
+        SlideHost.Height = h;
+        Width = w + Pad * 2;
+        Height = h + Pad * 2;
+    }
+
+    void AnimateWindowTo(double w, double h, int durationMs = 165)
+    {
+        if (!IsVisible || durationMs <= 0)
+        {
+            ApplyPanelSize(w, h);
+            return;
+        }
+        _sizeSw = Stopwatch.StartNew();
+        _sizeW0 = _panelW;
+        _sizeH0 = _panelH;
+        _sizeW1 = w;
+        _sizeH1 = h;
+        _sizeDur = durationMs;
+        if (_sizeTimer == null)
+        {
+            _sizeTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(15) };
+            _sizeTimer.Tick += SizeTick;
+        }
+        _sizeTimer.Start();
+    }
+
+    void SizeTick(object? sender, EventArgs e)
+    {
+        if (_sizeSw == null || _sizeTimer == null) return;
+        double t = Math.Min(1, _sizeSw.Elapsed.TotalMilliseconds / _sizeDur);
+        double k = 1 - Math.Pow(1 - t, 3);
+        ApplyPanelSize(_sizeW0 + (_sizeW1 - _sizeW0) * k, _sizeH0 + (_sizeH1 - _sizeH0) * k);
+        if (t >= 1)
+        {
+            _sizeTimer.Stop();
+            ApplyPanelSize(_sizeW1, _sizeH1);
+        }
+    }
+
+    void BeginShowAnimation()
+    {
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        SlideTransform.BeginAnimation(TranslateTransform.YProperty,
+            new DoubleAnimation(-26, 0, TimeSpan.FromMilliseconds(120)) { EasingFunction = ease });
+        SlideHost.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(110)));
+    }
+
+    // ======================= 焦点 =======================
+
+    static IntPtr CapturePreviousForeground()
+    {
+        var fg = NativeMethods.GetForegroundWindow();
+        if (fg == IntPtr.Zero) return IntPtr.Zero;
+        var sb = new StringBuilder(128);
+        NativeMethods.GetClassName(fg, sb, sb.Capacity);
+        var cls = sb.ToString();
+        // 任务栏 / 开始菜单 / 桌面等外壳窗口不算“需要归还的窗口”
+        if (cls is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "Progman" or "WorkerW"
+            or "MultitaskingViewFrame" or "ForegroundStaging" or "Windows.UI.Core.CoreWindow"
+            or "XamlExplorerHostIslandWindow")
+            return IntPtr.Zero;
+        return fg;
+    }
+
+    static bool ForceForeground(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return false;
+        if (NativeMethods.GetForegroundWindow() == hwnd) return true;
+
+        // 先直接试：进程持有全局鼠标钩子时通常可以直接成功
+        NativeMethods.BringWindowToTop(hwnd);
+        NativeMethods.SetForegroundWindow(hwnd);
+        if (NativeMethods.GetForegroundWindow() == hwnd) return true;
+
+        // 被前台锁拒绝时：短暂附到当前前台线程的输入队列再试（用完立即分离）
+        var fg = NativeMethods.GetForegroundWindow();
+        uint fgThread = fg != IntPtr.Zero ? NativeMethods.GetWindowThreadProcessId(fg, out _) : 0;
+        uint cur = NativeMethods.GetCurrentThreadId();
+        bool attached = false;
+        if (fgThread != 0 && fgThread != cur) attached = NativeMethods.AttachThreadInput(cur, fgThread, true);
+        NativeMethods.BringWindowToTop(hwnd);
+        NativeMethods.SetForegroundWindow(hwnd);
+        if (attached) NativeMethods.AttachThreadInput(cur, fgThread, false);
+        if (NativeMethods.GetForegroundWindow() == hwnd) return true;
+
+        try { NativeMethods.SwitchToThisWindow(hwnd, true); } catch { /* ignore */ }
+        return NativeMethods.GetForegroundWindow() == hwnd;
+    }
+
+    /// <summary>把键盘焦点放到当前层的“列表焦点落点”（不能依赖 Window.Focus：窗口已激活时它不会把焦点从内部控件移走）。</summary>
+    void FocusSelf()
+    {
+        try
+        {
+            if (_layer == Layer.Today)
+                TodayScroll.Focus();
+            else
+                DetailFocus.Focus();
+        }
+        catch (Exception ex)
+        {
+            Diag.Log("FocusSelf ex: " + ex.Message);
+        }
+    }
+
+    // ======================= 主题 / 毛玻璃 =======================
+
+    void ApplyBackdrop()
+    {
+        if (_hwnd == IntPtr.Zero) return;
+        _acrylic = Acrylic.TryEnable(_hwnd, SystemTheme.IsDark);
+        Diag.Log($"acrylic={(_acrylic ? "on" : "off")} dark={SystemTheme.IsDark}");
+        ApplySurfaceBrush();
+    }
+
+    void ApplySurfaceBrush()
+    {
+        if (_acrylic)
+        {
+            // 系统毛玻璃已经糊了一层，表面只留薄薄一层色调
+            var c = SystemTheme.IsDark
+                ? Color.FromArgb(0x7A, 0x1E, 0x1F, 0x22)
+                : Color.FromArgb(0x7A, 0xFF, 0xFF, 0xFF);
+            SurfaceBg.Background = new SolidColorBrush(c);
+        }
+        else
+        {
+            SurfaceBg.SetResourceReference(Border.BackgroundProperty, "Brush.Surface");
+        }
+    }
+
+    void OnThemeChanged()
+    {
+        if (_hwnd != 0)
+        {
+            // 重新读取主题后再套一次
+            ApplyBackdrop();
+        }
+        if (!_isOpen) return;
+        if (_layer == Layer.Today)
+        {
+            double h = RefreshTodayList();
+            ApplyPanelSize(TodayW, h);
+        }
+        else
+        {
+            RefreshDetail();
+        }
+    }
+
+    // ======================= 今日层 =======================
+
+    bool IsTyping => QuickInput.IsKeyboardFocused || (_editBox != null && _editBox.IsKeyboardFocused);
+
+    void RefreshNotice()
+    {
+        bool show = !_noticeDismissed && !string.IsNullOrEmpty(_store.LoadNotice);
+        _noticeVisible = show;
+        NoticeBar.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (show) NoticeText.Text = _store.LoadNotice!;
+    }
+
+    void UpdateHeader()
+    {
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        DateText.Text = _viewDate.Year == today.Year
+            ? $"{_viewDate.Month}月{_viewDate.Day}日 {Ui.WeekdayName(_viewDate)}"
+            : $"{_viewDate.Year}年{_viewDate.Month}月{_viewDate.Day}日 {Ui.WeekdayName(_viewDate)}";
+        BackTodayBtn.Visibility = _viewDate != today ? Visibility.Visible : Visibility.Collapsed;
+        ClockText.Text = DateTime.Now.ToString("HH:mm");
+    }
+
+    /// <summary>重建今日列表并返回期望的今日层面板高度（DIP）。</summary>
+    double RefreshTodayList()
+    {
+        UpdateHeader();
+        _visibleTasks.Clear();
+        _rowByTaskId.Clear();
+        TaskList.Children.Clear();
+        _editBox = null;
+
+        var tasks = _store.ForDate(_viewDate);
+        double workH = SystemParameters.WorkArea.Height;
+        double maxH = Math.Max(200, workH * TodayMaxRatio);
+        double noticeBlock = _noticeVisible ? NoticeBlockH : 0;
+        double fixedH = HeaderBlockH + FooterBlockH + noticeBlock;
+
+        int capacity = Math.Max(1, (int)Math.Floor((maxH - fixedH - ListPadH) / RowH));
+        bool foldDone = false;
+        List<TaskItem> visible = tasks;
+        if (tasks.Count > capacity && !_forceShowAll)
+        {
+            var done = tasks.Where(t => t.State == TaskState.Done).ToList();
+            if (done.Count > 0)
+            {
+                foldDone = true;
+                visible = tasks.Where(t => t.State != TaskState.Done).ToList();
+            }
+        }
+        if (foldDone && _selectedId != null && visible.All(t => t.Id != _selectedId)) _selectedId = null;
+
+        double listH;
+        if (tasks.Count == 0)
+        {
+            listH = 84;
+            var empty = new StackPanel { Margin = new Thickness(0, 16, 0, 12), HorizontalAlignment = HorizontalAlignment.Center };
+            empty.Children.Add(new TextBlock
+            {
+                Text = _viewIsToday ? "今天还没有任务" : "这一天还没有任务",
+                FontSize = 12.5,
+                HorizontalAlignment = HorizontalAlignment.Center,
+            }.SR(TextBlock.ForegroundProperty, "Brush.TextSecondary"));
+            empty.Children.Add(new TextBlock
+            {
+                Text = "在下方输入「14:00 标题」，回车添加",
+                FontSize = 11,
+                Margin = new Thickness(0, 5, 0, 0),
+                HorizontalAlignment = HorizontalAlignment.Center,
+            }.SR(TextBlock.ForegroundProperty, "Brush.TextTertiary"));
+            TaskList.Children.Add(empty);
+        }
+        else
+        {
+            foreach (var t in visible)
+            {
+                _visibleTasks.Add(t);
+                Border row = _editingId == t.Id ? BuildEditRow(t) : BuildRow(t);
+                _rowByTaskId[t.Id] = row;
+                TaskList.Children.Add(row);
+            }
+            if (foldDone)
+            {
+                int doneCount = tasks.Count(t => t.State == TaskState.Done);
+                TaskList.Children.Add(BuildFoldRow(doneCount));
+            }
+            listH = visible.Count * RowH + (foldDone ? FoldRowH : 0) + ListPadH;
+        }
+
+        double desired = Math.Min(fixedH + listH, maxH);
+        desired = Math.Max(desired, 132);
+        return Math.Ceiling(desired);
+    }
+
+    Border BuildRow(TaskItem t)
+    {
+        bool selected = t.Id == _selectedId;
+        var row = new Border
+        {
+            Height = RowH,
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(4, 0, 6, 0),
+            Background = Brushes.Transparent,
+            Tag = t,
+            Cursor = Cursors.Hand,
+        };
+        if (selected) row.SR(Border.BackgroundProperty, "Brush.Selected");
+
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(46) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
+
+        // 进行中的左侧强调色条
+        var bar = new Border
+        {
+            Width = 3,
+            Height = 16,
+            CornerRadius = new CornerRadius(1.5),
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = t.State == TaskState.Doing ? Visibility.Visible : Visibility.Collapsed,
+        }.SR(Border.BackgroundProperty, "Brush.Accent");
+        Grid.SetColumn(bar, 0);
+        grid.Children.Add(bar);
+
+        var time = new TextBlock
+        {
+            Text = t.Time,
+            FontSize = 11.5,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8, 0, 0, 0),
+        }.SR(TextBlock.ForegroundProperty, t.State == TaskState.Done ? "Brush.TextTertiary" : "Brush.TextSecondary");
+        Typography.SetNumeralAlignment(time, FontNumeralAlignment.Tabular);
+        Grid.SetColumn(time, 1);
+        grid.Children.Add(time);
+
+        var title = new TextBlock
+        {
+            Text = t.Title,
+            FontSize = 13,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            TextWrapping = TextWrapping.NoWrap,
+            Margin = new Thickness(4, 0, 4, 0),
+        }.SR(TextBlock.ForegroundProperty, t.State == TaskState.Done ? "Brush.Done" : "Brush.Text");
+        if (t.State == TaskState.Done) title.TextDecorations = TextDecorations.Strikethrough;
+        Grid.SetColumn(title, 2);
+        grid.Children.Add(title);
+
+        var icon = BuildStateIcon(t.State);
+        Grid.SetColumn(icon, 3);
+        grid.Children.Add(icon);
+
+        row.Child = grid;
+
+        row.MouseEnter += (_, _) => row.SR(Border.BackgroundProperty, selected ? "Brush.Selected" : "Brush.Hover");
+        row.MouseLeave += (_, _) =>
+        {
+            if (selected) row.SR(Border.BackgroundProperty, "Brush.Selected");
+            else row.Background = Brushes.Transparent;
+        };
+        row.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            e.Handled = true;
+            if (IsTyping) FocusSelf(); // 把键盘焦点从输入框收回列表
+            _selectedId = t.Id;
+            if (_editingId == t.Id) return;
+            _editingId = null;
+            _store.CycleState(t); // 触发 Changed → 重建列表
+        };
+        return row;
+    }
+
+    FrameworkElement BuildStateIcon(TaskState state)
+    {
+        var box = new Grid { Width = 16, Height = 16, VerticalAlignment = VerticalAlignment.Center };
+        switch (state)
+        {
+            case TaskState.Todo:
+            {
+                var ring = new Ellipse
+                {
+                    Width = 11,
+                    Height = 11,
+                    StrokeThickness = 1.3,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                }.SR(Shape.StrokeProperty, "Brush.TextTertiary");
+                box.Children.Add(ring);
+                break;
+            }
+            case TaskState.Doing:
+            {
+                var ring = new Ellipse
+                {
+                    Width = 11,
+                    Height = 11,
+                    StrokeThickness = 1.5,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                }.SR(Shape.StrokeProperty, "Brush.Accent");
+                var dot = new Ellipse
+                {
+                    Width = 5,
+                    Height = 5,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                }.SR(Shape.FillProperty, "Brush.Accent");
+                box.Children.Add(ring);
+                box.Children.Add(dot);
+                break;
+            }
+            default:
+            {
+                var disc = new Ellipse
+                {
+                    Width = 12,
+                    Height = 12,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                }.SR(Shape.FillProperty, "Brush.Accent");
+                var check = new ShapesPath
+                {
+                    Data = Geometry.Parse("M 4.6,8.3 L 7,10.7 L 11.5,5.9"),
+                    StrokeThickness = 1.5,
+                    StrokeStartLineCap = PenLineCap.Round,
+                    StrokeEndLineCap = PenLineCap.Round,
+                    StrokeLineJoin = PenLineJoin.Round,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Width = 16,
+                    Height = 16,
+                    Stretch = Stretch.None,
+                }.SR(Shape.StrokeProperty, "Brush.OnAccent");
+                box.Children.Add(disc);
+                box.Children.Add(check);
+                break;
+            }
+        }
+        return box;
+    }
+
+    Border BuildFoldRow(int doneCount)
+    {
+        var text = new TextBlock
+        {
+            Text = $"已完成 ({doneCount}) · 点击展开",
+            FontSize = 11.5,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(12, 0, 0, 0),
+        }.SR(TextBlock.ForegroundProperty, "Brush.TextTertiary");
+        var row = new Border
+        {
+            Height = FoldRowH,
+            CornerRadius = new CornerRadius(6),
+            Background = Brushes.Transparent,
+            Cursor = Cursors.Hand,
+            Child = text,
+        };
+        row.MouseEnter += (_, _) => row.SR(Border.BackgroundProperty, "Brush.Hover");
+        row.MouseLeave += (_, _) => row.Background = Brushes.Transparent;
+        row.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            e.Handled = true;
+            _forceShowAll = true;
+            if (_isOpen && _layer == Layer.Today)
+            {
+                double h = RefreshTodayList();
+                AnimateWindowTo(TodayW, h);
+            }
+        };
+        return row;
+    }
+
+    Border BuildEditRow(TaskItem t)
+    {
+        var tb = new TextBox
+        {
+            Text = $"{t.Time} {t.Title}",
+            FontSize = 13,
+            BorderThickness = new Thickness(0),
+            Background = Brushes.Transparent,
+            Padding = new Thickness(6, 7, 6, 7),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(6, 0, 6, 0),
+            Tag = t,
+        }.SR(TextBox.ForegroundProperty, "Brush.Text").SR(TextBox.CaretBrushProperty, "Brush.Accent").SR(TextBox.SelectionBrushProperty, "Brush.Accent");
+
+        tb.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.ImeProcessed) return;
+            if (e.Key == Key.Enter)
+            {
+                e.Handled = true;
+                CommitEdit(t, tb.Text);
+            }
+            else if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                CancelEdit();
+            }
+            else if (e.Key == Key.Tab)
+            {
+                e.Handled = true;
+                CommitEdit(t, tb.Text);
+            }
+        };
+        tb.LostKeyboardFocus += (_, _) =>
+        {
+            if (_editingId != t.Id) return;
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (_editingId == t.Id) CancelEdit();
+            }));
+        };
+
+        _editBox = tb;
+        var host = new Border
+        {
+            Height = RowH,
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(2, 0, 2, 0),
+            Child = tb,
+        }.SR(Border.BackgroundProperty, "Brush.Selected");
+
+        Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+        {
+            if (_editBox == tb && _editingId == t.Id)
+            {
+                tb.Focus();
+                tb.SelectAll();
+            }
+        }));
+        return host;
+    }
+
+    TaskItem? SelectedTask()
+    {
+        if (_selectedId == null) return null;
+        return _visibleTasks.FirstOrDefault(t => t.Id == _selectedId);
+    }
+
+    void MoveSelection(int delta)
+    {
+        if (_visibleTasks.Count == 0) return;
+        int idx = _selectedId == null ? -1 : _visibleTasks.FindIndex(t => t.Id == _selectedId);
+        if (idx < 0) idx = delta > 0 ? 0 : _visibleTasks.Count - 1;
+        else idx = Math.Clamp(idx + delta, 0, _visibleTasks.Count - 1);
+        _selectedId = _visibleTasks[idx].Id;
+        if (_isOpen && _layer == Layer.Today)
+        {
+            double h = RefreshTodayList();
+            ApplyPanelSize(TodayW, h);
+            ScrollSelectedIntoView();
+        }
+    }
+
+    void ScrollSelectedIntoView()
+    {
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+        {
+            if (_selectedId != null && _rowByTaskId.TryGetValue(_selectedId, out var row)) row.BringIntoView();
+        }));
+    }
+
+    void StartEdit(TaskItem t)
+    {
+        _editingId = t.Id;
+        _selectedId = t.Id;
+        if (_isOpen && _layer == Layer.Today) RefreshTodayList();
+    }
+
+    void CommitEdit(TaskItem t, string text)
+    {
+        if (_editingId != t.Id) return;
+        var def = TimeSpan.FromHours(DateTime.Now.Hour);
+        if (QuickParser.TryParse(text, def, out var time, out var title))
+        {
+            _editingId = null;
+            _editBox = null;
+            _store.Update(t, time, title); // 触发 Changed → 重建
+        }
+        else if (string.IsNullOrWhiteSpace(text))
+        {
+            CancelEdit();
+        }
+        else
+        {
+            // 无效输入：保持编辑状态
+            _editBox?.Focus();
+            _editBox?.SelectAll();
+        }
+    }
+
+    void CancelEdit()
+    {
+        if (_editingId == null) return;
+        _editingId = null;
+        _editBox = null;
+        if (_isOpen && _layer == Layer.Today)
+        {
+            double h = RefreshTodayList();
+            ApplyPanelSize(TodayW, h);
+        }
+        FocusSelf();
+    }
+
+    void DeleteTask(TaskItem t)
+    {
+        var list = _store.ForDate(_viewDate);
+        int idx = list.FindIndex(x => x.Id == t.Id);
+        string? next = null;
+        if (list.Count > 1)
+        {
+            int ni = idx < list.Count - 1 ? idx + 1 : idx - 1;
+            next = list[ni].Id;
+        }
+        _selectedId = next;
+        _store.Remove(t);
+    }
+
+    void OnStoreChanged()
+    {
+        if (!_isOpen) return;
+        _forceShowAll = false;
+        if (_layer == Layer.Today)
+        {
+            double h = RefreshTodayList();
+            AnimateWindowTo(TodayW, h);
+            if (_editingId != null) ScrollSelectedIntoView();
+        }
+        else
+        {
+            RefreshDetail();
+        }
+    }
+
+    void OnSurfaceMouseLeave()
+    {
+        if (!_isOpen) return;
+        if (_awaitingReenter) return;
+        if (IsTyping) return; // 正在输入时不因鼠标移出而收起
+        StartLeaveTimer();
+    }
+
+    void StartLeaveTimer()
+    {
+        _leaveTimer.Stop();
+        _leaveTimer.Interval = TimeSpan.FromMilliseconds(_settings.CollapseDelayMs);
+        _leaveTimer.Start();
+    }
+
+    // 注：鼠标在面板外的持续移动不会重置 _leaveTimer（OnGlobalMouseMove 仅在计时器未运行时启动它）
+
+    bool IsPointOverPanel(Point ptPhysical)
+    {
+        try
+        {
+            var tl = Surface.PointToScreen(new Point(0, 0));
+            var br = Surface.PointToScreen(new Point(Surface.ActualWidth, Surface.ActualHeight));
+            return ptPhysical.X >= tl.X && ptPhysical.X < br.X && ptPhysical.Y >= tl.Y && ptPhysical.Y < br.Y;
+        }
+        catch
+        {
+            return Surface.IsMouseOver;
+        }
+    }
+
+    bool IsCursorOverPanel()
+    {
+        // 面板可能出现在静止的鼠标下方，此时 WPF 的 IsMouseOver / MouseLeave 并不可靠，直接按屏幕坐标判断
+        if (!NativeMethods.GetCursorPos(out var pt)) return Surface.IsMouseOver;
+        return IsPointOverPanel(new Point(pt.X, pt.Y));
+    }
+
+    /// <summary>来自全局鼠标钩子的移动（屏幕物理像素）。面板可见时用它维护“移出 300ms 收起”。</summary>
+    public void OnGlobalMouseMove(Point pt)
+    {
+        if (!_isOpen) return;
+        if (IsPointOverPanel(pt))
+        {
+            _leaveTimer.Stop();
+            _awaitingReenter = false;
+            _reenterTimer.Stop();
+            return;
+        }
+        if (_awaitingReenter) return;
+        if (!IsTyping && !_leaveTimer.IsEnabled) StartLeaveTimer();
+    }
+
+    /// <summary>
+    /// 详细层切回今日层（或从周/月点进某个日期）后面板区域变小，指针往往落在新面板之外。
+    /// 此时不立即按“移出收起”处理：等指针重新进入面板一次（或 4 秒超时）再恢复。
+    /// </summary>
+    void BeginAwaitReenter(double targetTodayHeightDip)
+    {
+        _leaveTimer.Stop();
+        _reenterTimer.Stop();
+        bool insideTarget = false;
+        if (NativeMethods.GetCursorPos(out var pt))
+        {
+            try
+            {
+                var dpi = VisualTreeHelper.GetDpi(this);
+                insideTarget = pt.X >= 0 && pt.Y >= 0
+                    && pt.X < TodayW * dpi.DpiScaleX && pt.Y < targetTodayHeightDip * dpi.DpiScaleY;
+            }
+            catch
+            {
+                insideTarget = IsCursorOverPanel();
+            }
+        }
+        _awaitingReenter = !insideTarget;
+        if (_awaitingReenter) _reenterTimer.Start();
+    }
+
+    void MaybeCollapseOnLeave()
+    {
+        if (!_isOpen) return;
+        if (_awaitingReenter) return;
+        if (Surface.IsMouseOver || IsCursorOverPanel()) return;
+        if (IsTyping) return;
+        Collapse(CollapseReason.MouseLeave);
+    }
+
+    void UpdateClock()
+    {
+        var now = DateTime.Now;
+        ClockText.Text = now.ToString("HH:mm");
+        var today = DateOnly.FromDateTime(now);
+        if (_isOpen && _layer == Layer.Today && _viewIsToday && _viewDate != today)
+        {
+            // 跨过 00:00：自动切到新的一天
+            _viewDate = today;
+            _focusDate = today;
+            _selectedId = null;
+            _editingId = null;
+            double h = RefreshTodayList();
+            AnimateWindowTo(TodayW, h);
+        }
+    }
+
+    void StartClock()
+    {
+        _clockTimer.Stop();
+        UpdateClock();
+        RescheduleClock();
+    }
+
+    void RescheduleClock()
+    {
+        var now = DateTime.Now;
+        double ms = (60 - now.Second) * 1000 - now.Millisecond + 40;
+        _clockTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(200, ms));
+        _clockTimer.Start();
+    }
+
+    void UpdateNowLine()
+    {
+        if (_isOpen && _layer == Layer.Detail && _tab == DetailTab.Week) _week.UpdateNow(DateTime.Now);
+    }
+
+    // ======================= 详细层 =======================
+
+    void ExpandToDetail()
+    {
+        if (_layer != Layer.Today || !_isOpen) return;
+        if (_editingId != null) CancelEdit();
+        _layer = Layer.Detail;
+        _focusDate = _viewDate;
+        _tab = DetailTab.Week;
+        TodayLayer.Visibility = Visibility.Collapsed;
+        DetailLayer.Visibility = Visibility.Visible;
+        RefreshDetail();
+        double targetH = Math.Min(SystemParameters.WorkArea.Height * DetailMaxRatio, 668);
+        AnimateWindowTo(DetailWidth, Math.Max(targetH, 380));
+        FocusSelf();
+    }
+
+    void CollapseToTodayFromDetail()
+    {
+        _layer = Layer.Today;
+        _viewDate = _focusDate;
+        _viewIsToday = _viewDate == DateOnly.FromDateTime(DateTime.Now);
+        _tab = DetailTab.Week;
+        _selectedId = null;
+        DetailLayer.Visibility = Visibility.Collapsed;
+        TodayLayer.Visibility = Visibility.Visible;
+        double h = RefreshTodayList();
+        AnimateWindowTo(TodayW, h);
+        BeginAwaitReenter(h);
+        FocusSelf();
+    }
+
+    void SetTab(DetailTab tab)
+    {
+        if (_layer != Layer.Detail || _tab == tab) return;
+        _tab = tab;
+        RefreshDetail();
+    }
+
+    void ShiftPeriod(int dir)
+    {
+        switch (_tab)
+        {
+            case DetailTab.Week: _focusDate = _focusDate.AddDays(7 * dir); break;
+            case DetailTab.Month: _focusDate = _focusDate.AddMonths(dir); break;
+            case DetailTab.Year: _focusDate = _focusDate.AddYears(dir); break;
+        }
+        RefreshDetail();
+    }
+
+    void RefreshDetail()
+    {
+        if (_layer != Layer.Detail) return;
+        UpdateDetailHeader();
+
+        _week.Visibility = _tab == DetailTab.Week ? Visibility.Visible : Visibility.Collapsed;
+        _month.Visibility = _tab == DetailTab.Month ? Visibility.Visible : Visibility.Collapsed;
+        _year.Visibility = _tab == DetailTab.Year ? Visibility.Visible : Visibility.Collapsed;
+
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        switch (_tab)
+        {
+            case DetailTab.Week:
+            {
+                var start = Ui.StartOfWeek(_focusDate);
+                var end = start.AddDays(6);
+                var map = new Dictionary<DateOnly, List<TaskItem>>();
+                foreach (var t in _store.Tasks)
+                {
+                    if (t.Day < start || t.Day > end) continue;
+                    if (!map.TryGetValue(t.Day, out var l)) map[t.Day] = l = new List<TaskItem>();
+                    l.Add(t);
+                }
+                _week.SetWeek(start, map, today, scrollToNow: true);
+                break;
+            }
+            case DetailTab.Month:
+                _month.SetMonth(new DateOnly(_focusDate.Year, _focusDate.Month, 1), _store, today, _focusDate);
+                break;
+            case DetailTab.Year:
+                _year.SetYear(_focusDate.Year, _store.CountInMonth, today);
+                break;
+        }
+    }
+
+    void UpdateDetailHeader()
+    {
+        StyleTab(TabWeek, TabWeekText, _tab == DetailTab.Week);
+        StyleTab(TabMonth, TabMonthText, _tab == DetailTab.Month);
+        StyleTab(TabYear, TabYearText, _tab == DetailTab.Year);
+
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        switch (_tab)
+        {
+            case DetailTab.Week:
+            {
+                var s = Ui.StartOfWeek(_focusDate);
+                var e = s.AddDays(6);
+                if (s.Year == e.Year)
+                    RangeText.Text = s.Year == today.Year
+                        ? $"{s.Month}月{s.Day}日 – {e.Month}月{e.Day}日"
+                        : $"{s.Year}年{s.Month}月{s.Day}日 – {e.Month}月{e.Day}日";
+                else
+                    RangeText.Text = $"{s.Year}年{s.Month}月{s.Day}日 – {e.Year}年{e.Month}月{e.Day}日";
+                TodayBtn.Visibility = (today < s || today > e) ? Visibility.Visible : Visibility.Collapsed;
+                break;
+            }
+            case DetailTab.Month:
+                RangeText.Text = $"{_focusDate.Year}年{_focusDate.Month}月";
+                TodayBtn.Visibility = (_focusDate.Year != today.Year || _focusDate.Month != today.Month)
+                    ? Visibility.Visible : Visibility.Collapsed;
+                break;
+            case DetailTab.Year:
+                RangeText.Text = $"{_focusDate.Year}年";
+                TodayBtn.Visibility = _focusDate.Year != today.Year ? Visibility.Visible : Visibility.Collapsed;
+                break;
+        }
+    }
+
+    static void StyleTab(Border tab, TextBlock text, bool active)
+    {
+        if (active) tab.SR(Border.BackgroundProperty, "Brush.TabActiveBg");
+        else tab.Background = Brushes.Transparent;
+        text.SR(TextBlock.ForegroundProperty, active ? "Brush.Text" : "Brush.TextSecondary");
+        text.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+    }
+
+    void OnWeekTaskClicked(TaskItem t)
+    {
+        _layer = Layer.Today;
+        _viewDate = t.Day;
+        _viewIsToday = _viewDate == DateOnly.FromDateTime(DateTime.Now);
+        _selectedId = t.Id;
+        _tab = DetailTab.Week;
+        DetailLayer.Visibility = Visibility.Collapsed;
+        TodayLayer.Visibility = Visibility.Visible;
+        double h = RefreshTodayList();
+        AnimateWindowTo(TodayW, h);
+        BeginAwaitReenter(h);
+        FocusSelf();
+        ScrollSelectedIntoView();
+    }
+
+    void OnMonthDayClicked(DateOnly d)
+    {
+        _layer = Layer.Today;
+        _viewDate = d;
+        _viewIsToday = d == DateOnly.FromDateTime(DateTime.Now);
+        _selectedId = null;
+        DetailLayer.Visibility = Visibility.Collapsed;
+        TodayLayer.Visibility = Visibility.Visible;
+        double h = RefreshTodayList();
+        AnimateWindowTo(TodayW, h);
+        BeginAwaitReenter(h);
+        FocusSelf();
+    }
+
+    void OnYearMonthClicked(int year, int month)
+    {
+        _focusDate = new DateOnly(year, month, 1);
+        _tab = DetailTab.Month;
+        RefreshDetail();
+    }
+
+    // ======================= 键盘 =======================
+
+    void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.ImeProcessed) return;   // 输入法组合键交给 IME
+        if (e.Handled) return;
+        if (e.OriginalSource is TextBox) return; // 文本框自己处理（快捷输入 / 行内编辑）
+        if (!_isOpen) return;
+
+        if (_layer == Layer.Today) HandleTodayKey(e);
+        else HandleDetailKey(e);
+    }
+
+    void HandleTodayKey(KeyEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case Key.Escape:
+                e.Handled = true;
+                Collapse(CollapseReason.Esc);
+                break;
+            case Key.Up:
+                e.Handled = true;
+                MoveSelection(-1);
+                break;
+            case Key.Down:
+                e.Handled = true;
+                MoveSelection(1);
+                break;
+            case Key.Space:
+                e.Handled = true;
+                if (SelectedTask() is { } st) _store.CycleState(st);
+                break;
+            case Key.Enter:
+                e.Handled = true;
+                if (SelectedTask() is { } et) StartEdit(et);
+                break;
+            case Key.Tab:
+                e.Handled = true;
+                QuickInput.Focus();
+                break;
+            case Key.Right:
+                if (Keyboard.Modifiers == ModifierKeys.None)
+                {
+                    e.Handled = true;
+                    ExpandToDetail();
+                }
+                break;
+            case Key.Delete:
+                e.Handled = true;
+                if (SelectedTask() is { } dt) DeleteTask(dt);
+                break;
+        }
+    }
+
+    void HandleDetailKey(KeyEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case Key.Escape:
+                e.Handled = true;
+                if (_tab == DetailTab.Year) SetTab(DetailTab.Month);
+                else if (_tab == DetailTab.Month) SetTab(DetailTab.Week);
+                else CollapseToTodayFromDetail();
+                break;
+            case Key.Left:
+                e.Handled = true;
+                if (_tab != DetailTab.Week) SetTab(_tab - 1);
+                break;
+            case Key.Right:
+                e.Handled = true;
+                if (_tab != DetailTab.Year) SetTab(_tab + 1);
+                break;
+            case Key.PageUp:
+                e.Handled = true;
+                ShiftPeriod(-1);
+                break;
+            case Key.PageDown:
+                e.Handled = true;
+                ShiftPeriod(1);
+                break;
+            case Key.Tab:
+                e.Handled = true;
+                break;
+        }
+    }
+
+    // ======================= 鼠标事件 =======================
+
+    static string ClassOfWindow(IntPtr h)
+    {
+        if (h == IntPtr.Zero) return "(null)";
+        var sb = new StringBuilder(128);
+        NativeMethods.GetClassName(h, sb, sb.Capacity);
+        return sb.ToString();
+    }
+
+    void Window_Deactivated(object? sender, EventArgs e)
+    {
+        if (!_isOpen) return;
+        // 刚唤起时的激活切换可能产生瞬时的 WA_INACTIVE（前台暂时为空 / 被上一窗口回弹），忽略
+        if (_showAge.ElapsedMilliseconds < 300)
+        {
+            Diag.Log($"ignore transient deactivated (+{_showAge.ElapsedMilliseconds}ms)");
+            return;
+        }
+        Diag.Log($"deactivated: fgCls={ClassOfWindow(NativeMethods.GetForegroundWindow())}");
+        Collapse(CollapseReason.Deactivated);
+    }
+
+    void Root_PreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (!_isOpen) return;
+        if (e.OriginalSource is DependencyObject d && (d == Surface || Surface.IsAncestorOf(d))) return;
+        // 点在阴影/透明留白上：等同于点了面板外
+        e.Handled = true;
+        Collapse(CollapseReason.Deactivated);
+    }
+
+    void Header_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_editingId != null) return;
+        ExpandToDetail();
+    }
+
+    void BackToday_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        _viewDate = DateOnly.FromDateTime(DateTime.Now);
+        _viewIsToday = true;
+        _selectedId = null;
+        if (_isOpen && _layer == Layer.Today)
+        {
+            double h = RefreshTodayList();
+            AnimateWindowTo(TodayW, h);
+        }
+    }
+
+    void NoticeDismiss_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        _noticeDismissed = true;
+        RefreshNotice();
+        if (_isOpen && _layer == Layer.Today)
+        {
+            double h = RefreshTodayList();
+            AnimateWindowTo(TodayW, h);
+        }
+    }
+
+    void ExpandBtn_MouseEnter(object sender, MouseEventArgs e) => ExpandBtn.SR(Border.BackgroundProperty, "Brush.Hover");
+
+    void ExpandBtn_MouseLeave(object sender, MouseEventArgs e) => ExpandBtn.Background = Brushes.Transparent;
+
+    void NavBtn_MouseEnter(object sender, MouseEventArgs e)
+    {
+        if (sender is Border b) b.SR(Border.BackgroundProperty, "Brush.Hover");
+    }
+
+    void NavBtn_MouseLeave(object sender, MouseEventArgs e)
+    {
+        if (sender is Border b) b.Background = Brushes.Transparent;
+    }
+
+    void TabWeek_MouseLeftButtonUp(object sender, MouseButtonEventArgs e) => SetTab(DetailTab.Week);
+
+    void TabMonth_MouseLeftButtonUp(object sender, MouseButtonEventArgs e) => SetTab(DetailTab.Month);
+
+    void TabYear_MouseLeftButtonUp(object sender, MouseButtonEventArgs e) => SetTab(DetailTab.Year);
+
+    void TodayBtn_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        _focusDate = DateOnly.FromDateTime(DateTime.Now);
+        RefreshDetail();
+    }
+
+    void PrevBtn_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        if (_layer == Layer.Detail) ShiftPeriod(-1);
+    }
+
+    void NextBtn_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        if (_layer == Layer.Detail) ShiftPeriod(1);
+    }
+
+    // ======================= 快捷输入 =======================
+
+    void QuickInput_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        QuickPlaceholder.Visibility = QuickInput.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    void QuickInput_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.ImeProcessed) return; // 组合输入中：回车不提交，Esc 先交给 IME 取消组合
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            CommitQuickInput();
+        }
+        else if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            Collapse(CollapseReason.Esc);
+        }
+        else if (e.Key == Key.Tab)
+        {
+            e.Handled = true;
+            FocusSelf();
+        }
+    }
+
+    void CommitQuickInput()
+    {
+        var text = QuickInput.Text;
+        if (string.IsNullOrWhiteSpace(text)) return;
+        var def = TimeSpan.FromHours(DateTime.Now.Hour);
+        if (!QuickParser.TryParse(text, def, out var time, out var title)) return;
+
+        QuickInput.Text = "";
+        var added = _store.Add(_viewDate, time, title);
+        _selectedId = added.Id;
+        Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+        {
+            if (_isOpen && _layer == Layer.Today)
+            {
+                QuickInput.Focus();
+                ScrollSelectedIntoView();
+            }
+        }));
+    }
+}

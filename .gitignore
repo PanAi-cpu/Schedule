@@ -1,0 +1,46 @@
+# ============================================================
+# TodayPanel / 今日日程  .gitignore
+# 只提交源码、Assets、tools 与文档；构建产物 / 打包件 / 本地配置 / 临时文件不上传
+# ============================================================
+
+# ---- .NET / WPF 构建产物 ----
+bin/
+obj/
+publish/
+*.user
+*.suo
+*.userprefs
+*.nupkg
+*.snupkg
+
+# ---- 打包发布产物（体积大，用 GitHub Releases 或网盘分发，不要进仓库） ----
+dist/
+*.zip
+
+# ---- IDE / 编辑器本地配置 ----
+.vs/
+.idea/
+.vscode/
+*.DotSettings.user
+*.swp
+*~
+
+# ---- 智能体 / 个人本地配置 ----
+.claude/settings.local.json
+.claude/todos/
+CLAUDE.local.md
+
+# ---- 运行时数据 / 日志 / 临时文件（正常都在 %LOCALAPPDATA%\TodayPanel，这里兜底） ----
+*.log
+*.tmp
+*.bak
+*.corrupt-*.json
+tasks.json
+tasks.json.bak
+settings.json
+
+# ---- 测试 / 临时目录与截图 ----
+tmp/
+temp/
+scratch/
+TestResults/
