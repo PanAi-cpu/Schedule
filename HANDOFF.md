@@ -144,4 +144,8 @@ UI/Views/YearView.cs     年视图；ClearContent() 收起时释放视觉
 ## 7. 分发
 
 - 便携包 `dist\TodayPanel-1.1.0-win-x64.zip`：publish 目录打包，含顶层目录 `TodayPanel-1.1.0-win-x64\`。
-- 安装包 `dist\TodayPanel-1.1.0-Setup.exe`：自包含 WinForms 安装器，内嵌 payload zip；安装到 `%LOCALAPPDATA%\Programs\TodayPanel`（无需管理员），结束旧进程、解压、创建桌面/开始菜单快捷方式，可选删除旧版 `Desktop\TodayPanel-1.0.0-win-x64` 与安装后启动。支持 `TP_SETUP_SANDBOX=<dir>` 做无副作用解压验证。
+- 安装包 `dist\TodayPanel-1.1.0-Setup.exe`：自包含 WinForms 安装器，内嵌 payload zip；源码在 `tools\installer\`（`TodayPanelSetup.csproj` + UTF-8 BOM 的 `Program.cs` + `app.ico`），用 `tools\build-installer.ps1`（纯 ASCII，先生成 `payload.zip` 再发布单文件）重建。
+  - 默认安装到 `%LOCALAPPDATA%\Programs\TodayPanel`（无需管理员），安装位置文本框可编辑，也可点“浏览…”选空文件夹 / 已有安装目录（非空且不是已有安装目录会被拒绝）；
+  - 点“安装”前弹出“生日快乐”确认弹窗（确定继续 / 取消返回）；“取消”按钮与 Esc 正常关闭窗口；
+  - 安装：结束旧进程、解压、创建桌面/开始菜单快捷方式，可选删除旧版 `Desktop\TodayPanel-1.0.0-win-x64` 与安装后启动；
+  - `TP_SETUP_SANDBOX=<dir>` 做无副作用解压验证（不结束进程、不建快捷方式、不删旧版、不启动）。

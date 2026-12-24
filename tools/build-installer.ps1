@@ -1,0 +1,31 @@
+# Build dist\TodayPanel-<version>-Setup.exe from publish\ (run `dotnet publish` first).
+# Pure ASCII on purpose: PowerShell 5.1 parses non-BOM UTF-8 scripts as ANSI.
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+$proj = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+$pub = Join-Path $proj 'publish'
+$pubExe = Join-Path $pub 'TodayPanel.exe'
+if (-not (Test-Path -LiteralPath $pubExe)) {
+    throw "publish\TodayPanel.exe not found. Run: dotnet publish -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true -o publish"
+}
+
+$src = Join-Path $proj 'tools\installer'
+$payload = Join-Path $src 'payload.zip'
+if (Test-Path -LiteralPath $payload) { Remove-Item -LiteralPath $payload -Force }
+[System.IO.Compression.ZipFile]::CreateFromDirectory($pub, $payload, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+
+$dotnet = Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'
+if (-not (Test-Path -LiteralPath $dotnet)) { $dotnet = 'dotnet' }
+$out = Join-Path $src 'bin\setup-out'
+if (Test-Path -LiteralPath $out) { [System.IO.Directory]::Delete($out, $true) }
+& $dotnet publish (Join-Path $src 'TodayPanelSetup.csproj') -c Release -o $out
+if ($LASTEXITCODE -ne 0) { throw "installer publish failed ($LASTEXITCODE)" }
+
+$csproj = Get-Content -Raw -LiteralPath (Join-Path $proj 'TodayPanel.csproj')
+if ($csproj -match '<Version>([^<]+)</Version>') { $version = $Matches[1] } else { $version = '0.0.0' }
+$dist = Join-Path $proj 'dist'
+New-Item -ItemType Directory -Path $dist -Force | Out-Null
+$target = Join-Path $dist ("TodayPanel-$version-Setup.exe")
+Copy-Item -LiteralPath (Join-Path $out 'TodayPanel-Setup.exe') -Destination $target -Force
+Write-Host ("Setup built: " + $target + "  (" + [math]::Round((Get-Item -LiteralPath $target).Length / 1MB, 1) + " MB)")

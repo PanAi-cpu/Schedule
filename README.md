@@ -153,7 +153,7 @@ $env:DOTNET_ROOT = "$env:USERPROFILE\.dotnet"
 
 发布产物：
 - 便携包：`dist\TodayPanel-1.1.0-win-x64.zip`（约 62MB，解压后双击 `TodayPanel.exe`）
-- 安装包：`dist\TodayPanel-1.1.0-Setup.exe`（自包含，安装到 `%LOCALAPPDATA%\Programs\TodayPanel`，创建桌面/开始菜单快捷方式；可选删除旧版 `Desktop\TodayPanel-1.0.0-win-x64`）
+- 安装包：`dist\TodayPanel-1.1.0-Setup.exe`（自包含；默认安装到 `%LOCALAPPDATA%\Programs\TodayPanel`，安装位置可手动编辑或点“浏览…”选择空文件夹 / 已有安装目录；点“安装”前会弹出“生日快乐”确认弹窗；创建桌面/开始菜单快捷方式；若旧版 `Desktop\TodayPanel-1.0.0-win-x64` 存在可勾选删除；源码在 `tools\installer\`，用 `tools\build-installer.ps1` 重建）
 
 首次运行会在托盘出现图标、在 `%LOCALAPPDATA%\TodayPanel\` 生成 `settings.json`；旧版 v1 数据首次启动自动迁移到 v2 并保留 `tasks.json.v1.bak`。
 
