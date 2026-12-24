@@ -7,6 +7,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
 using System.Windows.Threading;
 using TodayPanel.Models;
 using TodayPanel.Native;
@@ -31,7 +32,21 @@ public partial class PanelWindow : Window
     const double HeaderBlockH = 44;
     const double FooterBlockH = 42;
     const double NoticeBlockH = 40;
+    const double UndoBlockH = 34;
+    const double DiaryBlockH = 88;
     const double ListPadH = 6;
+    const double DragThreshold = 6;
+    const double AutoScrollEdge = 24;
+    const double AutoScrollStep = 8;
+
+    static readonly DropShadowEffect DragShadow = new()
+    {
+        Color = Colors.Black,
+        BlurRadius = 10,
+        ShadowDepth = 2,
+        Direction = 270,
+        Opacity = 0.28,
+    };
 
     enum Layer { Today, Detail }
     enum DetailTab { Week = 0, Month = 1, Year = 2 }
@@ -61,9 +76,41 @@ public partial class PanelWindow : Window
     readonly List<TaskItem> _visibleTasks = new();
     readonly Dictionary<string, Border> _rowByTaskId = new();
 
+    // 删除撤销
+    TaskItem? _undoTask;
+    int _undoIndex;
+    readonly DispatcherTimer _undoTimer;
+
+    // 日记
+    bool _diaryLoading;
+    DateOnly _diaryShownDate;
+
+    // 拖动排序
+    Border? _pendingRow;
+    TaskItem? _pendingTask;
+    Point _pendingStart;
+    bool _dragActive;
+    bool _dragSettling;
+    string? _dragId;
+    Border? _dragRow;
+    TranslateTransform? _dragTransform;
+    double _dragGrab;
+    double _dragOffset;
+    int _dragFrom;
+    int _dragTo;
+    int _scrollDir;
+    DispatcherTimer? _scrollTimer;
+    string? _stateAnimId;
+
+    // 跨日自动切换被输入/拖动推迟
+    bool _pendingDayRollover;
+    bool _suppressFoldReset;
+    bool _detailUsed;
+
     readonly DispatcherTimer _leaveTimer;
     readonly DispatcherTimer _reenterTimer;
     readonly DispatcherTimer _clockTimer;
+    readonly DispatcherTimer _deactCheckTimer;
     readonly Stopwatch _showAge = new();
     DispatcherTimer? _sizeTimer;
     Stopwatch? _sizeSw;
@@ -75,7 +122,7 @@ public partial class PanelWindow : Window
     readonly YearView _year;
 
     public event Action? Shown;
-    public event Action? Collapsed;
+    public event Action<CollapseReason>? Collapsed;
     public bool IsOpen => _isOpen;
     double TodayW => _settings.PanelWidthPx;
 
@@ -96,11 +143,27 @@ public partial class PanelWindow : Window
         {
             _reenterTimer.Stop();
             _awaitingReenter = false;
-            if (_isOpen && !IsCursorOverPanel() && !IsTyping && !_leaveTimer.IsEnabled) StartLeaveTimer();
+            if (_isOpen && !IsCursorOverPanel() && !IsTyping && !IsDragging && !_leaveTimer.IsEnabled) StartLeaveTimer();
         };
 
         _clockTimer = new DispatcherTimer();
         _clockTimer.Tick += (_, _) => { _clockTimer.Stop(); UpdateClock(); UpdateNowLine(); RescheduleClock(); };
+
+        _deactCheckTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(320) };
+        _deactCheckTimer.Tick += DeactCheckTick;
+
+        _undoTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
+        _undoTimer.Tick += (_, _) =>
+        {
+            _undoTimer.Stop();
+            if (_undoTask == null) return;
+            _undoTask = null;
+            if (_isOpen && _layer == Layer.Today)
+            {
+                double h = RefreshTodayList();
+                AnimateWindowTo(TodayW, h);
+            }
+        };
 
         _week = new WeekView(DetailWidth - 32);
         _month = new MonthView();
@@ -114,10 +177,14 @@ public partial class PanelWindow : Window
 
         _week.TaskClicked += OnWeekTaskClicked;
         _month.DayClicked += OnMonthDayClicked;
+        _month.LeaveGoalsRequested += () => DetailFocus.Focus();
+        _month.ShiftRequested += dir => { if (_layer == Layer.Detail && _tab == DetailTab.Month) ShiftPeriod(dir); };
         _year.MonthClicked += OnYearMonthClicked;
 
         _store.Changed += OnStoreChanged;
+        _store.SaveStateChanged += OnStoreSaveStateChanged;
         SystemTheme.Changed += OnThemeChanged;
+        Activated += (_, _) => _deactCheckTimer.Stop();
 
         SourceInitialized += (_, _) =>
         {
@@ -135,10 +202,16 @@ public partial class PanelWindow : Window
             _reenterTimer.Stop();
         };
         Surface.MouseLeave += (_, _) => OnSurfaceMouseLeave();
-        QuickInput.LostKeyboardFocus += (_, _) =>
-        {
-            if (_isOpen && _layer == Layer.Today && !_awaitingReenter && !IsCursorOverPanel() && !IsTyping) StartLeaveTimer();
-        };
+        QuickInput.LostKeyboardFocus += (_, _) => OnTextInputLostFocus();
+        DiaryBox.LostKeyboardFocus += (_, _) => OnTextInputLostFocus();
+        _diaryShownDate = DateOnly.FromDateTime(DateTime.Now);
+    }
+
+    void OnTextInputLostFocus()
+    {
+        _store.Flush();
+        TryApplyDayRollover();
+        if (_isOpen && _layer == Layer.Today && !_awaitingReenter && !IsCursorOverPanel() && !IsTyping) StartLeaveTimer();
     }
 
     // ======================= 生命周期 =======================
@@ -177,7 +250,11 @@ public partial class PanelWindow : Window
         _editBox = null;
         _forceShowAll = false;
         _awaitingReenter = false;
+        _pendingDayRollover = false;
         _reenterTimer.Stop();
+        _deactCheckTimer.Stop();
+        ClearUndo();
+        ResetDragState();
         _layer = Layer.Today;
         _tab = DetailTab.Week;
 
@@ -187,6 +264,7 @@ public partial class PanelWindow : Window
         DetailLayer.Opacity = 1;
 
         RefreshNotice();
+        LoadDiaryForViewDate();
         double h = RefreshTodayList();
         SlideTransform.BeginAnimation(TranslateTransform.YProperty, null);
         SlideHost.BeginAnimation(OpacityProperty, null);
@@ -245,6 +323,10 @@ public partial class PanelWindow : Window
         _leaveTimer.Stop();
         _clockTimer.Stop();
         _sizeTimer?.Stop();
+        _deactCheckTimer.Stop();
+        _undoTimer.Stop();
+        AbortDragForCollapse();
+        try { _store.Flush(); } catch { /* ignore */ }
 
         SlideTransform.BeginAnimation(TranslateTransform.YProperty, null);
         SlideHost.BeginAnimation(OpacityProperty, null);
@@ -297,16 +379,59 @@ public partial class PanelWindow : Window
         _editBox = null;
         _selectedId = null;
         _viewDate = DateOnly.FromDateTime(DateTime.Now);
+        _focusDate = _viewDate;
         _viewIsToday = true;
+        _pendingDayRollover = false;
         TodayLayer.Visibility = Visibility.Visible;
         DetailLayer.Visibility = Visibility.Collapsed;
         if (QuickInput.Text.Length > 0) QuickInput.Text = "";
+        ClearUndo();
+        ResetDragState();
+        _month.ResetInput();
+        LoadDiaryForViewDate();
         _awaitingReenter = false;
         _reenterTimer.Stop();
+        if (_detailUsed)
+        {
+            // 详细层用过后收起：释放其视觉对象，避免常驻内存随使用次数/视图增长
+            _detailUsed = false;
+            _week.ClearContent();
+            _month.ClearContent();
+            _year.ClearContent();
+            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+            {
+                if (_isOpen) return;
+                try
+                {
+                    GC.Collect(2, GCCollectionMode.Forced, true, true);
+                    GC.WaitForPendingFinalizers();
+                    GC.Collect(2, GCCollectionMode.Forced, true, true);
+                }
+                catch
+                {
+                    // ignore
+                }
+                TrimHiddenWorkingSet();
+            }));
+        }
+        else
+        {
+            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+            {
+                if (!_isOpen) TrimHiddenWorkingSet();
+            }));
+        }
 
         _closing = false;
         Diag.Log($"collapsed reason={reason}");
-        Collapsed?.Invoke();
+        Collapsed?.Invoke(reason);
+    }
+
+    /// <summary>隐藏期间把工作集页交还系统（页面仍在待命内存里，下次唤起只做软缺页）。</summary>
+    static void TrimHiddenWorkingSet()
+    {
+        try { NativeMethods.SetProcessWorkingSetSize(NativeMethods.GetCurrentProcess(), new IntPtr(-1), new IntPtr(-1)); }
+        catch { /* ignore */ }
     }
 
     public void ForceClose()
@@ -317,7 +442,11 @@ public partial class PanelWindow : Window
         _reenterTimer.Stop();
         _clockTimer.Stop();
         _sizeTimer?.Stop();
+        _deactCheckTimer.Stop();
+        _undoTimer.Stop();
+        StopAutoScroll();
         _store.Changed -= OnStoreChanged;
+        _store.SaveStateChanged -= OnStoreSaveStateChanged;
         SystemTheme.Changed -= OnThemeChanged;
         Close();
     }
@@ -481,14 +610,35 @@ public partial class PanelWindow : Window
 
     // ======================= 今日层 =======================
 
-    bool IsTyping => QuickInput.IsKeyboardFocused || (_editBox != null && _editBox.IsKeyboardFocused);
+    bool IsTyping => QuickInput.IsKeyboardFocused
+        || DiaryBox.IsKeyboardFocused
+        || (_editBox != null && _editBox.IsKeyboardFocused)
+        || (_layer == Layer.Detail && _month.IsTyping);
+
+    bool IsDragging => _dragActive || _dragSettling;
 
     void RefreshNotice()
     {
-        bool show = !_noticeDismissed && !string.IsNullOrEmpty(_store.LoadNotice);
+        string? saveErr = _store.SaveError;
+        string? text = saveErr != null
+            ? saveErr
+            : (!_noticeDismissed && !string.IsNullOrEmpty(_store.LoadNotice) ? _store.LoadNotice : null);
+        bool show = text != null;
         _noticeVisible = show;
         NoticeBar.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        if (show) NoticeText.Text = _store.LoadNotice!;
+        if (show) NoticeText.Text = text!;
+        NoticeDismissBtn.Visibility = saveErr != null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    void OnStoreSaveStateChanged()
+    {
+        if (!_isOpen) return;
+        RefreshNotice();
+        if (_layer == Layer.Today)
+        {
+            double h = RefreshTodayList();
+            AnimateWindowTo(TodayW, h);
+        }
     }
 
     void UpdateHeader()
@@ -510,11 +660,16 @@ public partial class PanelWindow : Window
         TaskList.Children.Clear();
         _editBox = null;
 
+        UpdateDiaryUi();
+        UndoBar.Visibility = _undoTask != null ? Visibility.Visible : Visibility.Collapsed;
+        if (_undoTask != null) UndoText.Text = $"已删除「{Shorten(_undoTask.Title, 14)}」";
+
         var tasks = _store.ForDate(_viewDate);
         double workH = SystemParameters.WorkArea.Height;
         double maxH = Math.Max(200, workH * TodayMaxRatio);
         double noticeBlock = _noticeVisible ? NoticeBlockH : 0;
-        double fixedH = HeaderBlockH + FooterBlockH + noticeBlock;
+        double undoBlock = _undoTask != null ? UndoBlockH : 0;
+        double fixedH = HeaderBlockH + FooterBlockH + DiaryBlockH + noticeBlock + undoBlock;
 
         int capacity = Math.Max(1, (int)Math.Floor((maxH - fixedH - ListPadH) / RowH));
         bool foldDone = false;
@@ -631,25 +786,341 @@ public partial class PanelWindow : Window
         var icon = BuildStateIcon(t.State);
         Grid.SetColumn(icon, 3);
         grid.Children.Add(icon);
+        if (_stateAnimId == t.Id)
+        {
+            _stateAnimId = null;
+            icon.RenderTransformOrigin = new Point(0.5, 0.5);
+            var st = new ScaleTransform(0.55, 0.55);
+            icon.RenderTransform = st;
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            var dur = TimeSpan.FromMilliseconds(130);
+            st.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.55, 1, dur) { EasingFunction = ease });
+            st.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.55, 1, dur) { EasingFunction = ease });
+        }
 
         row.Child = grid;
 
-        row.MouseEnter += (_, _) => row.SR(Border.BackgroundProperty, selected ? "Brush.Selected" : "Brush.Hover");
+        row.MouseEnter += (_, _) =>
+        {
+            if (_dragActive && _dragId == t.Id) return;
+            row.SR(Border.BackgroundProperty, t.Id == _selectedId ? "Brush.Selected" : "Brush.Hover");
+        };
         row.MouseLeave += (_, _) =>
         {
-            if (selected) row.SR(Border.BackgroundProperty, "Brush.Selected");
+            if (_dragActive && _dragId == t.Id) return;
+            if (t.Id == _selectedId) row.SR(Border.BackgroundProperty, "Brush.Selected");
             else row.Background = Brushes.Transparent;
         };
-        row.PreviewMouseLeftButtonDown += (_, e) =>
+        row.PreviewMouseLeftButtonDown += (_, e) => OnRowMouseDown(row, t, e);
+        row.PreviewMouseMove += (_, e) => OnRowMouseMove(row, t, e);
+        row.PreviewMouseLeftButtonUp += (_, e) => OnRowMouseUp(row, t, e);
+        row.LostMouseCapture += (_, _) => OnRowLostCapture(row, t);
+        return row;
+    }
+
+    // ======================= 拖动排序 =======================
+
+    void OnRowMouseDown(Border row, TaskItem t, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        if (_editingId == t.Id) return;
+        if (IsTyping) FocusSelf(); // 把键盘焦点从输入框收回列表
+        _selectedId = t.Id;
+        ApplySelectionVisuals();
+        if (_dragSettling) return;
+        _pendingRow = row;
+        _pendingTask = t;
+        _pendingStart = e.GetPosition(TaskList);
+        row.CaptureMouse();
+    }
+
+    void OnRowMouseMove(Border row, TaskItem t, MouseEventArgs e)
+    {
+        if (_dragActive && _dragId == t.Id)
+        {
+            UpdateDrag();
+            return;
+        }
+        if (!ReferenceEquals(_pendingRow, row) || !ReferenceEquals(_pendingTask, t)) return;
+        if (e.LeftButton != MouseButtonState.Pressed)
+        {
+            ClearPending();
+            return;
+        }
+        if (_dragActive) return;
+        var pos = e.GetPosition(TaskList);
+        if ((pos - _pendingStart).Length < DragThreshold) return;
+        BeginDrag(row, t, pos);
+        UpdateDrag();
+    }
+
+    void OnRowMouseUp(Border row, TaskItem t, MouseButtonEventArgs e)
+    {
+        if (_dragActive && _dragId == t.Id)
         {
             e.Handled = true;
-            if (IsTyping) FocusSelf(); // 把键盘焦点从输入框收回列表
-            _selectedId = t.Id;
-            if (_editingId == t.Id) return;
-            _editingId = null;
-            _store.CycleState(t); // 触发 Changed → 重建列表
+            if (_dragSettling) return;
+            FinishDrag();
+            return;
+        }
+        if (!ReferenceEquals(_pendingRow, row)) return;
+        e.Handled = true;
+        ClearPending();
+        if (row.IsMouseCaptured) row.ReleaseMouseCapture();
+        _selectedId = t.Id;
+        if (_editingId == t.Id) return;
+        _editingId = null;
+        _stateAnimId = t.Id;
+        _store.CycleState(t); // 触发 Changed → 重建列表
+    }
+
+    void OnRowLostCapture(Border row, TaskItem t)
+    {
+        if (ReferenceEquals(_pendingRow, row) && !_dragActive) ClearPending();
+        else if (_dragActive && _dragId == t.Id) CancelDrag();
+    }
+
+    void ClearPending()
+    {
+        _pendingRow = null;
+        _pendingTask = null;
+    }
+
+    void ApplySelectionVisuals()
+    {
+        foreach (var kv in _rowByTaskId)
+        {
+            if (kv.Key == _selectedId) kv.Value.SR(Border.BackgroundProperty, "Brush.Selected");
+            else if (!ReferenceEquals(kv.Value, _dragRow)) kv.Value.Background = Brushes.Transparent;
+        }
+    }
+
+    void EnsureRowTranslate(Border row)
+    {
+        if (row.RenderTransform is not TranslateTransform || row.RenderTransform.IsFrozen)
+            row.RenderTransform = new TranslateTransform(0, 0);
+    }
+
+    void BeginDrag(Border row, TaskItem t, Point pos)
+    {
+        int from = _visibleTasks.FindIndex(x => x.Id == t.Id);
+        if (from < 0) { ClearPending(); return; }
+        ClearPending();
+        _dragActive = true;
+        _dragSettling = false;
+        _dragId = t.Id;
+        _dragRow = row;
+        _dragFrom = from;
+        _dragTo = from;
+        _dragGrab = pos.Y - from * RowH; // 指针在行内的抓取偏移
+        _dragOffset = 0;
+        _selectedId = t.Id;
+
+        foreach (var r in _rowByTaskId.Values) EnsureRowTranslate(r);
+        _dragTransform = (TranslateTransform)row.RenderTransform;
+        _dragTransform.Y = 0;
+        Panel.SetZIndex(row, 50);
+        row.SR(Border.BackgroundProperty, "Brush.Selected");
+        row.Effect = DragShadow;
+        try { row.Cursor = Cursors.SizeNS; } catch { /* ignore */ }
+        // 拖动开始：取消任何待触发的移出收起
+        _leaveTimer.Stop();
+        Diag.Log($"drag begin: idx={from}");
+    }
+
+    void UpdateDrag()
+    {
+        if (!_dragActive || _dragRow == null || _dragTransform == null || _visibleTasks.Count == 0) return;
+        int n = _visibleTasks.Count;
+        var p = Mouse.GetPosition(TaskList);
+        double raw = p.Y - _dragGrab - _dragFrom * RowH;
+        double minOffset = -_dragFrom * RowH;
+        double maxOffset = (n - 1 - _dragFrom) * RowH;
+        _dragOffset = Math.Clamp(raw, minOffset, maxOffset);
+        _dragTransform.Y = _dragOffset;
+
+        double center = _dragFrom * RowH + _dragOffset + RowH / 2;
+        int to = (int)Math.Floor(center / RowH);
+        to = Math.Clamp(to, 0, n - 1);
+        if (to != _dragTo)
+        {
+            _dragTo = to;
+            AnimateDragShifts();
+        }
+        UpdateAutoScroll();
+    }
+
+    void AnimateDragShifts()
+    {
+        if (!_dragActive) return;
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var dur = TimeSpan.FromMilliseconds(110);
+        for (int i = 0; i < _visibleTasks.Count; i++)
+        {
+            var t = _visibleTasks[i];
+            if (t.Id == _dragId) continue;
+            if (!_rowByTaskId.TryGetValue(t.Id, out var row)) continue;
+            EnsureRowTranslate(row);
+            if (row.RenderTransform is not TranslateTransform tt) continue;
+            double target = 0;
+            if (_dragTo > _dragFrom && i > _dragFrom && i <= _dragTo) target = -RowH;
+            else if (_dragTo < _dragFrom && i >= _dragTo && i < _dragFrom) target = RowH;
+            double fromY = tt.Y;
+            if (Math.Abs(fromY - target) < 0.01 && tt.HasAnimatedProperties == false) continue;
+            tt.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(fromY, target, dur) { EasingFunction = ease });
+        }
+    }
+
+    void UpdateAutoScroll()
+    {
+        if (!_dragActive) { StopAutoScroll(); return; }
+        var sp = Mouse.GetPosition(TodayScroll);
+        int dir = 0;
+        if (sp.Y < AutoScrollEdge && TodayScroll.VerticalOffset > 0) dir = -1;
+        else if (sp.Y > TodayScroll.ActualHeight - AutoScrollEdge && TodayScroll.VerticalOffset < TodayScroll.ScrollableHeight) dir = 1;
+        if (dir == 0) { StopAutoScroll(); return; }
+        _scrollDir = dir;
+        if (_scrollTimer == null)
+        {
+            _scrollTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(33) };
+            _scrollTimer.Tick += AutoScrollTick;
+        }
+        if (!_scrollTimer.IsEnabled) _scrollTimer.Start();
+    }
+
+    void AutoScrollTick(object? sender, EventArgs e)
+    {
+        if (!_dragActive)
+        {
+            StopAutoScroll();
+            return;
+        }
+        double target = Math.Clamp(TodayScroll.VerticalOffset + _scrollDir * AutoScrollStep, 0, TodayScroll.ScrollableHeight);
+        TodayScroll.ScrollToVerticalOffset(target);
+        UpdateDrag();
+    }
+
+    void StopAutoScroll()
+    {
+        if (_scrollTimer != null && _scrollTimer.IsEnabled) _scrollTimer.Stop();
+        _scrollDir = 0;
+    }
+
+    void FinishDrag()
+    {
+        if (!_dragActive) return;
+        StopAutoScroll();
+        int from = _dragFrom, to = _dragTo;
+        if (from == to || _dragTransform == null)
+        {
+            // 没换位置：直接还原视觉
+            var rr = _dragRow;
+            _dragActive = false;
+            _dragSettling = false;
+            if (rr != null && rr.IsMouseCaptured) rr.ReleaseMouseCapture();
+            ResetDragState();
+            RebuildTodayVisuals();
+            ResumeLeaveIfOutside();
+            return;
+        }
+        _dragActive = false;
+        _dragSettling = true;
+        if (_dragRow != null && _dragRow.IsMouseCaptured) _dragRow.ReleaseMouseCapture();
+
+        var anim = new DoubleAnimation(_dragTransform.Y, (to - from) * RowH, TimeSpan.FromMilliseconds(110))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
         };
-        return row;
+        anim.Completed += (_, _) =>
+        {
+            if (!_dragSettling) return;
+            CommitDragOrder(from, to);
+            ResetDragState();
+            ResumeLeaveIfOutside();
+            Diag.Log($"drag end: {from}->{to}");
+        };
+        _dragTransform.BeginAnimation(TranslateTransform.YProperty, anim);
+    }
+
+    void CancelDrag()
+    {
+        if (!_dragActive && !_dragSettling && _pendingRow == null) return;
+        var rr = _dragRow;
+        _dragActive = false;
+        _dragSettling = false;
+        ClearPending();
+        if (rr != null && rr.IsMouseCaptured) rr.ReleaseMouseCapture();
+        ResetDragState();
+        RebuildTodayVisuals();
+        ResumeLeaveIfOutside();
+        Diag.Log("drag cancel");
+    }
+
+    void CommitDragOrder(int from, int to)
+    {
+        var visibleIds = _visibleTasks.Select(t => t.Id).ToList();
+        if (from < 0 || from >= visibleIds.Count || to < 0 || to >= visibleIds.Count) return;
+        string movedId = visibleIds[from];
+        visibleIds.RemoveAt(from);
+        visibleIds.Insert(to, movedId);
+        var full = _store.ForDate(_viewDate).ToList();
+        var visibleSet = new HashSet<string>(visibleIds);
+        // 折叠中的已完成任务维持在可见任务之后，保持原有相对顺序
+        var doneIds = full.Where(t => t.State == TaskState.Done && !visibleSet.Contains(t.Id)).Select(t => t.Id);
+        _selectedId = movedId;
+        _suppressFoldReset = true;
+        _store.ApplyOrder(_viewDate, visibleIds.Concat(doneIds).ToList()); // Changed → 重建列表
+    }
+
+    void MoveSelectedOrder(int delta)
+    {
+        var t = SelectedTask();
+        if (t == null) return;
+        int from = _visibleTasks.FindIndex(x => x.Id == t.Id);
+        int to = from + delta;
+        if (from < 0 || to < 0 || to >= _visibleTasks.Count) return;
+        var visibleIds = _visibleTasks.Select(x => x.Id).ToList();
+        visibleIds.RemoveAt(from);
+        visibleIds.Insert(to, t.Id);
+        var full = _store.ForDate(_viewDate).ToList();
+        var visibleSet = new HashSet<string>(visibleIds);
+        var doneIds = full.Where(x => x.State == TaskState.Done && !visibleSet.Contains(x.Id)).Select(x => x.Id);
+        _selectedId = t.Id;
+        _suppressFoldReset = true;
+        _store.ApplyOrder(_viewDate, visibleIds.Concat(doneIds).ToList());
+        Diag.Log($"keyboard move: {from}->{to}");
+    }
+
+    void ResetDragState()
+    {
+        StopAutoScroll();
+        ClearPending();
+        _dragActive = false;
+        _dragSettling = false;
+        _dragId = null;
+        _dragRow = null;
+        _dragTransform = null;
+        _dragGrab = 0;
+        _dragOffset = 0;
+        _dragFrom = 0;
+        _dragTo = 0;
+    }
+
+    void AbortDragForCollapse()
+    {
+        bool settlingWithMove = _dragSettling && _dragFrom != _dragTo;
+        int from = _dragFrom, to = _dragTo;
+        ResetDragState();
+        if (settlingWithMove) CommitDragOrder(from, to);
+    }
+
+    void RebuildTodayVisuals()
+    {
+        if (_isOpen && _layer == Layer.Today)
+        {
+            double h = RefreshTodayList();
+            ApplyPanelSize(TodayW, h);
+        }
     }
 
     FrameworkElement BuildStateIcon(TaskState state)
@@ -897,18 +1368,47 @@ public partial class PanelWindow : Window
             next = list[ni].Id;
         }
         _selectedId = next;
+        _undoTask = t;
+        _undoIndex = Math.Max(0, idx);
+        _undoTimer.Stop();
+        _undoTimer.Interval = TimeSpan.FromSeconds(6);
+        _undoTimer.Start();
         _store.Remove(t);
+    }
+
+    void PerformUndo()
+    {
+        if (_undoTask == null) return;
+        var t = _undoTask;
+        int idx = _undoIndex;
+        ClearUndo();
+        _selectedId = t.Id;
+        _store.Restore(t, idx);
+    }
+
+    void ClearUndo()
+    {
+        _undoTask = null;
+        _undoTimer.Stop();
+        if (UndoBar != null) UndoBar.Visibility = Visibility.Collapsed;
+    }
+
+    static string Shorten(string s, int max)
+    {
+        s ??= "";
+        return s.Length <= max ? s : s[..max] + "…";
     }
 
     void OnStoreChanged()
     {
         if (!_isOpen) return;
-        _forceShowAll = false;
+        if (_suppressFoldReset) _suppressFoldReset = false;
+        else _forceShowAll = false;
         if (_layer == Layer.Today)
         {
             double h = RefreshTodayList();
             AnimateWindowTo(TodayW, h);
-            if (_editingId != null) ScrollSelectedIntoView();
+            if (_editingId != null || _selectedId != null) ScrollSelectedIntoView();
         }
         else
         {
@@ -921,6 +1421,7 @@ public partial class PanelWindow : Window
         if (!_isOpen) return;
         if (_awaitingReenter) return;
         if (IsTyping) return; // 正在输入时不因鼠标移出而收起
+        if (IsDragging) return; // 拖动中不收起
         StartLeaveTimer();
     }
 
@@ -966,7 +1467,7 @@ public partial class PanelWindow : Window
             return;
         }
         if (_awaitingReenter) return;
-        if (!IsTyping && !_leaveTimer.IsEnabled) StartLeaveTimer();
+        if (!IsTyping && !IsDragging && !_leaveTimer.IsEnabled) StartLeaveTimer();
     }
 
     /// <summary>
@@ -1000,8 +1501,15 @@ public partial class PanelWindow : Window
         if (!_isOpen) return;
         if (_awaitingReenter) return;
         if (Surface.IsMouseOver || IsCursorOverPanel()) return;
-        if (IsTyping) return;
+        if (IsTyping || IsDragging) return;
         Collapse(CollapseReason.MouseLeave);
+    }
+
+    void ResumeLeaveIfOutside()
+    {
+        TryApplyDayRollover();
+        if (_isOpen && _layer == Layer.Today && !_awaitingReenter && !IsCursorOverPanel() && !IsTyping && !IsDragging && !_leaveTimer.IsEnabled)
+            StartLeaveTimer();
     }
 
     void UpdateClock()
@@ -1011,11 +1519,39 @@ public partial class PanelWindow : Window
         var today = DateOnly.FromDateTime(now);
         if (_isOpen && _layer == Layer.Today && _viewIsToday && _viewDate != today)
         {
-            // 跨过 00:00：自动切到新的一天
-            _viewDate = today;
-            _focusDate = today;
-            _selectedId = null;
-            _editingId = null;
+            // 跨过 00:00：正在输入或拖动时先推迟，等忙完再切，避免把日记/列表切走
+            if (IsTyping || IsDragging)
+            {
+                _pendingDayRollover = true;
+                return;
+            }
+            ApplyDayRollover(today);
+        }
+    }
+
+    void TryApplyDayRollover()
+    {
+        if (!_pendingDayRollover) return;
+        if (!_isOpen || _layer != Layer.Today || !_viewIsToday) { _pendingDayRollover = false; return; }
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        if (_viewDate == today) { _pendingDayRollover = false; return; }
+        if (IsTyping || IsDragging) return;
+        ApplyDayRollover(today);
+    }
+
+    void ApplyDayRollover(DateOnly today)
+    {
+        _pendingDayRollover = false;
+        _viewDate = today;
+        _focusDate = today;
+        _viewIsToday = true;
+        _selectedId = null;
+        _editingId = null;
+        _editBox = null;
+        ClearUndo();
+        LoadDiaryForViewDate();
+        if (_isOpen && _layer == Layer.Today)
+        {
             double h = RefreshTodayList();
             AnimateWindowTo(TodayW, h);
         }
@@ -1047,7 +1583,10 @@ public partial class PanelWindow : Window
     {
         if (_layer != Layer.Today || !_isOpen) return;
         if (_editingId != null) CancelEdit();
+        ClearUndo();
+        _store.Flush();
         _layer = Layer.Detail;
+        _detailUsed = true;
         _focusDate = _viewDate;
         _tab = DetailTab.Week;
         TodayLayer.Visibility = Visibility.Collapsed;
@@ -1060,13 +1599,16 @@ public partial class PanelWindow : Window
 
     void CollapseToTodayFromDetail()
     {
+        _month.PrepareLeave();
         _layer = Layer.Today;
         _viewDate = _focusDate;
         _viewIsToday = _viewDate == DateOnly.FromDateTime(DateTime.Now);
         _tab = DetailTab.Week;
         _selectedId = null;
+        ClearUndo();
         DetailLayer.Visibility = Visibility.Collapsed;
         TodayLayer.Visibility = Visibility.Visible;
+        LoadDiaryForViewDate();
         double h = RefreshTodayList();
         AnimateWindowTo(TodayW, h);
         BeginAwaitReenter(h);
@@ -1076,12 +1618,15 @@ public partial class PanelWindow : Window
     void SetTab(DetailTab tab)
     {
         if (_layer != Layer.Detail || _tab == tab) return;
+        if (_tab == DetailTab.Month && _month.IsGoalFocusWithin) _month.PrepareLeave();
         _tab = tab;
         RefreshDetail();
+        FocusSelf();
     }
 
     void ShiftPeriod(int dir)
     {
+        bool goalFocus = _layer == Layer.Detail && _tab == DetailTab.Month && _month.IsGoalFocusWithin;
         switch (_tab)
         {
             case DetailTab.Week: _focusDate = _focusDate.AddDays(7 * dir); break;
@@ -1089,6 +1634,11 @@ public partial class PanelWindow : Window
             case DetailTab.Year: _focusDate = _focusDate.AddYears(dir); break;
         }
         RefreshDetail();
+        if (_layer == Layer.Detail)
+        {
+            if (goalFocus) _month.FocusGoals();
+            else FocusSelf();
+        }
     }
 
     void RefreshDetail()
@@ -1170,13 +1720,16 @@ public partial class PanelWindow : Window
 
     void OnWeekTaskClicked(TaskItem t)
     {
+        _month.PrepareLeave();
         _layer = Layer.Today;
         _viewDate = t.Day;
         _viewIsToday = _viewDate == DateOnly.FromDateTime(DateTime.Now);
         _selectedId = t.Id;
         _tab = DetailTab.Week;
+        ClearUndo();
         DetailLayer.Visibility = Visibility.Collapsed;
         TodayLayer.Visibility = Visibility.Visible;
+        LoadDiaryForViewDate();
         double h = RefreshTodayList();
         AnimateWindowTo(TodayW, h);
         BeginAwaitReenter(h);
@@ -1186,12 +1739,15 @@ public partial class PanelWindow : Window
 
     void OnMonthDayClicked(DateOnly d)
     {
+        _month.PrepareLeave();
         _layer = Layer.Today;
         _viewDate = d;
         _viewIsToday = d == DateOnly.FromDateTime(DateTime.Now);
         _selectedId = null;
+        ClearUndo();
         DetailLayer.Visibility = Visibility.Collapsed;
         TodayLayer.Visibility = Visibility.Visible;
+        LoadDiaryForViewDate();
         double h = RefreshTodayList();
         AnimateWindowTo(TodayW, h);
         BeginAwaitReenter(h);
@@ -1220,7 +1776,16 @@ public partial class PanelWindow : Window
 
     void HandleTodayKey(KeyEventArgs e)
     {
-        switch (e.Key)
+        if (IsDragging)
+        {
+            if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                CancelDrag();
+            }
+            return;
+        }
+        switch (e.Key == Key.System ? e.SystemKey : e.Key)
         {
             case Key.Escape:
                 e.Handled = true;
@@ -1228,15 +1793,21 @@ public partial class PanelWindow : Window
                 break;
             case Key.Up:
                 e.Handled = true;
-                MoveSelection(-1);
+                if (Keyboard.Modifiers == ModifierKeys.Alt) MoveSelectedOrder(-1);
+                else MoveSelection(-1);
                 break;
             case Key.Down:
                 e.Handled = true;
-                MoveSelection(1);
+                if (Keyboard.Modifiers == ModifierKeys.Alt) MoveSelectedOrder(1);
+                else MoveSelection(1);
                 break;
             case Key.Space:
                 e.Handled = true;
-                if (SelectedTask() is { } st) _store.CycleState(st);
+                if (SelectedTask() is { } st)
+                {
+                    _stateAnimId = st.Id;
+                    _store.CycleState(st);
+                }
                 break;
             case Key.Enter:
                 e.Handled = true;
@@ -1257,11 +1828,19 @@ public partial class PanelWindow : Window
                 e.Handled = true;
                 if (SelectedTask() is { } dt) DeleteTask(dt);
                 break;
+            case Key.Z:
+                if (Keyboard.Modifiers == ModifierKeys.Control && _undoTask != null)
+                {
+                    e.Handled = true;
+                    PerformUndo();
+                }
+                break;
         }
     }
 
     void HandleDetailKey(KeyEventArgs e)
     {
+        if (_tab == DetailTab.Month && _month.HandleKey(e)) return;
         switch (e.Key)
         {
             case Key.Escape:
@@ -1288,6 +1867,7 @@ public partial class PanelWindow : Window
                 break;
             case Key.Tab:
                 e.Handled = true;
+                if (_tab == DetailTab.Month && !_month.IsGoalFocusWithin) _month.FocusGoals();
                 break;
         }
     }
@@ -1305,13 +1885,27 @@ public partial class PanelWindow : Window
     void Window_Deactivated(object? sender, EventArgs e)
     {
         if (!_isOpen) return;
-        // 刚唤起时的激活切换可能产生瞬时的 WA_INACTIVE（前台暂时为空 / 被上一窗口回弹），忽略
+        // 刚唤起时的激活切换可能产生瞬时的 WA_INACTIVE（前台暂时为空 / 被上一窗口回弹），先宽限；
+        // 宽限结束再复核一次，避免真实失焦被吞掉
         if (_showAge.ElapsedMilliseconds < 300)
         {
             Diag.Log($"ignore transient deactivated (+{_showAge.ElapsedMilliseconds}ms)");
+            _deactCheckTimer.Stop();
+            _deactCheckTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(30, 340 - _showAge.ElapsedMilliseconds));
+            _deactCheckTimer.Start();
             return;
         }
         Diag.Log($"deactivated: fgCls={ClassOfWindow(NativeMethods.GetForegroundWindow())}");
+        Collapse(CollapseReason.Deactivated);
+    }
+
+    void DeactCheckTick(object? sender, EventArgs e)
+    {
+        _deactCheckTimer.Stop();
+        if (!_isOpen) return;
+        var fg = NativeMethods.GetForegroundWindow();
+        if (fg == _hwnd) return;
+        Diag.Log($"deactivated (post-grace): fgCls={ClassOfWindow(fg)}");
         Collapse(CollapseReason.Deactivated);
     }
 
@@ -1333,14 +1927,25 @@ public partial class PanelWindow : Window
     void BackToday_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
+        if (IsDragging) return;
+        if (_editingId != null) CancelEdit();
+        ClearUndo();
         _viewDate = DateOnly.FromDateTime(DateTime.Now);
         _viewIsToday = true;
         _selectedId = null;
+        _pendingDayRollover = false;
+        LoadDiaryForViewDate();
         if (_isOpen && _layer == Layer.Today)
         {
             double h = RefreshTodayList();
             AnimateWindowTo(TodayW, h);
         }
+    }
+
+    void Undo_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        PerformUndo();
     }
 
     void NoticeDismiss_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
@@ -1417,7 +2022,7 @@ public partial class PanelWindow : Window
         else if (e.Key == Key.Tab)
         {
             e.Handled = true;
-            FocusSelf();
+            DiaryBox.Focus();
         }
     }
 
@@ -1439,5 +2044,66 @@ public partial class PanelWindow : Window
                 ScrollSelectedIntoView();
             }
         }));
+    }
+
+    // ======================= 日记 =======================
+
+    void LoadDiaryForViewDate()
+    {
+        _diaryLoading = true;
+        try
+        {
+            _diaryShownDate = _viewDate;
+            var text = _store.DiaryFor(_viewDate);
+            if (DiaryBox.Text != text)
+            {
+                DiaryBox.Text = text;
+                DiaryBox.CaretIndex = DiaryBox.Text.Length;
+            }
+        }
+        finally
+        {
+            _diaryLoading = false;
+        }
+        UpdateDiaryUi();
+    }
+
+    void UpdateDiaryUi()
+    {
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        bool isToday = _viewDate == today;
+        DiaryDateHint.Text = isToday ? "" : $"{_viewDate.Month}月{_viewDate.Day}日";
+        DiaryPlaceholder.Text = isToday ? "记一下今天…" : $"记一下 {_viewDate.Month}月{_viewDate.Day}日…";
+        UpdateDiaryPlaceholder();
+    }
+
+    void UpdateDiaryPlaceholder()
+    {
+        if (DiaryPlaceholder != null)
+            DiaryPlaceholder.Visibility = DiaryBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    void DiaryBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        UpdateDiaryPlaceholder();
+        if (_diaryLoading) return;
+        if (_diaryShownDate != _viewDate) return;
+        _store.SetDiary(_viewDate, DiaryBox.Text);
+    }
+
+    void DiaryBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.ImeProcessed) return; // 输入法组合中：回车换行/确认交给 IME，Esc 先取消组合
+        if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            Collapse(CollapseReason.Esc);
+        }
+        else if (e.Key == Key.Tab)
+        {
+            e.Handled = true;
+            _store.Flush();
+            FocusSelf();
+        }
     }
 }

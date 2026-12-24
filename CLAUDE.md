@@ -7,7 +7,7 @@
 
 主屏左上角不可见热区（停留 2 秒）唤起「今日层」下拉面板的 Windows 桌面常驻工具：C# / .NET 8 / WPF，
 单工程 `TodayPanel.csproj`、单进程、中文界面、纯本地。零轮询（全局输入只走 `WH_MOUSE_LL` 钩子）、空闲 0 CPU、
-唤起首帧 <200ms、专用工作集目标 <40MB（当前约 29MB）。
+唤起首帧 <200ms、专用工作集目标 <40MB（当前刚启动约 30MB；收起后回收工作集约 8–13MB）。
 
 ## 2. 硬性红线（任何改动都不许破坏）
 
@@ -17,17 +17,23 @@
 3. **零轮询**：不得新增周期轮询；计时器只在热区计时、动画、面板可见期间（时钟/当前时间线）运行，隐藏即停。
    任何后台线程/定时器都要能在空闲时完全静止（空闲 CPU 必须仍为 0%）。
 4. **唤起与隐藏**：面板启动时预热、隐藏不销毁；`ShowPanel()` 只做显示+激活；不要走"新建窗口/重建界面"。
-5. **唤起体验与收起规则**（见 `README.md`）：快速划过不触发、停留 `dwellMs` 触发、移出 300ms 收起、
-   点面板外/失焦立即收起、Esc 收起、主动收起归还焦点、`_showAge<300ms` 忽略瞬时失活、`_awaitingReenter`
-   处理面板缩小后的"假移出"、`IsTyping` 时不移出收起。
+5. **唤起体验与收起规则**（见 `README.md`）：快速划过不触发、停留 `dwellMs` 触发、指针顶在 `(0,0)` 角落也能触发
+   （`InZone` 容差 + 计时期间按实际光标复核）、移出 300ms 收起、点面板外/失焦立即收起（`_showAge<300ms` 瞬时失活
+   只做宽限，`_deactCheckTimer` 复核后仍失焦则收起）、Esc 收起、主动收起归还焦点、`_awaitingReenter` 处理面板缩小后的
+   "假移出"、`IsTyping` 或 `IsDragging` 时不移出收起；手动收起（Esc/点外/托盘）时若指针仍在判定区，必须先离开再进入才重新计时；
+   跨 00:00 时若正在输入/拖动要推迟换日；锁屏/解锁/唤醒后 `ResetState` 复位热区。
 6. **存储**：
    - `TaskStore.SaveNow` 的写法不要动：先 `File.Copy` 出 `.bak` → 原地 `FileMode.Create` 覆盖 + `Flush(true)` + 重试。
      **不要改回 `File.Replace` / 移动覆盖**（本机 `AppData\Local` 开了 EFS 加密，`ReplaceFile` 必报
-     `0x80070497`）。
-   - 任何 schema 变更：`FileModel.Version` 升版本号，**兼容读取 v1 文件**（缺字段→默认值），`ReadFile` 的校验
-     不能把旧文件误判为损坏；损坏恢复顺序保持：改名 `tasks.corrupt-<时间戳>.json` → 试 `.bak` → 空列表+提示。
+     `0x80070497`）。`.bak` 复制失败不阻断主写入；主写入重试耗尽要在界面可见提示（`SaveError`）并自动重试。
+   - 当前 schema 为 **v2**（`version: 2`：tasks 带 `order`、`monthGoals`、`diary`）。任何 schema 变更：`FileModel.Version`
+     升版本号，**兼容读取旧文件**（缺字段→默认值），`ReadFile` 不能把旧文件误判为损坏（tasks 严格校验保持；
+     新增可选集合宽容：单条坏只丢该条并计入 `LoadNotice`）；首次 v1→v2 写入前保留 `tasks.json.v1.bak`；
+     读到 `version > SchemaVersion` 进入只读保护（不覆盖、不改名）；损坏恢复顺序保持：改名 `tasks.corrupt-<时间戳>.json`
+     → 试 `.bak` → 空列表+提示。
    - 已拍板的产品决策不要悄悄改：任务永远属于创建那天（不滚动）；同一时刻仅一个"进行中"；删除=选中按 `Delete`
-     无确认；主题跟随系统；日期 `yyyy-MM-dd` / 时间 `HH:mm` / state 为 `todo|doing|done`。
+     无确认（现有 6 秒撤销条 + `Ctrl+Z` 是补充，不要换成确认框）；主题跟随系统；日期 `yyyy-MM-dd` / 时间 `HH:mm` /
+     state 为 `todo|doing|done`；手动顺序只影响今日列表、周视图仍按时间；新任务按时间插入；折叠中的已完成任务排在可见任务之后。
 7. **不碰用户/系统环境**：不写开机自启默认项、不改系统级环境变量、不装全局软件（需要 SDK 只装到
    `%USERPROFILE%\.dotnet`）；不删用户数据目录（只有测试后清理 `%LOCALAPPDATA%\TodayPanel` 的测试数据可以）。
 8. **不要留下垃圾**：测试脚本/截图放 `%TEMP%`（或 `tools/` 且测试后清理）；结束必须停掉 `TodayPanel` 进程。
@@ -64,13 +70,21 @@
   详细层是 `DetailFocus`，统一走 `FocusSelf()`；新的可聚焦区域要明确它的焦点落点和 `Tab` 去向。
 - **键盘**：`Window_PreviewKeyDown` 先放行 `Key.ImeProcessed` 和 `TextBox` 来源；新输入框自己处理
   Enter/Esc/Tab，且首行 `if (e.Key == Key.ImeProcessed) return;`（输入法组合中回车不提交、Esc 先取消组合）。
+  今日层 Tab 链：列表 → `QuickInput` → `DiaryBox` → 列表；`Alt+↑↓` 调整顺序（WPF 里 Alt 组合是 `Key.System`，
+  `HandleTodayKey` 取 `e.SystemKey`）；详细层月视图 `HandleDetailKey` 最前调用 `_month.HandleKey(e)`，`Tab` 切换
+  `DetailFocus` ↔ 目标区；日记 / 目标输入框的 `PageUp/PageDown` 翻月、`Esc` 先退输入再逐层返回。
 - **`TaskList` 的行每次变化都会被 `RefreshTodayList()` 全量重建**：需要跨重建保持状态的东西（拖动、输入框、
   光标、动画目标）要放在命名的 XAML 元素或窗口字段里，**不要塞进 `TaskList`**，也不要在重建时重置其文本/焦点。
+  日记 `DiaryBox` 是独立命名元素，不随任务重建；拖动期间禁止重建，松手一次提交（`CommitDragOrder`）。
+  `SetDiary` / 目标操作不触发 `Changed`，避免重建今日列表/月视图。
 - **尺寸预算**：今日层宽 `TodayW = settings.PanelWidthPx`（280–320），高 ≤ 屏 60%（动态算，见 `RefreshTodayList`
-  的常量 `HeaderBlockH/FooterBlockH/NoticeBlockH/RowH/FoldRowH/ListPadH`）；详细层宽 720、高 ≤ 屏 80%（封顶 668 DIP）。
-  往今日层加内容（如日记）或往详细层加区域（如月计划）必须把高度算进预算/滚动，不能撑破或挤没已有区域。
-- **动画**：轻量（Storyboard 或 `AnimateWindowTo` 式手动 timer），时长 90–200ms、缓动 cubic-out；**隐藏时必须停**；
-  不要在空闲时留任何动画/渲染循环。
+  的常量 `HeaderBlockH/FooterBlockH/DiaryBlockH/UndoBlockH/NoticeBlockH/RowH/FoldRowH/ListPadH`）；详细层宽 720、高 ≤ 屏 80%
+  （封顶 668 DIP）；月视图 `MinTotalH 506`（月历 338 + 目标区 168），小于此高度内部滚动。
+  往今日层加内容或往详细层加区域必须把高度算进预算/滚动，不能撑破或挤没已有区域。
+- **动画**：轻量（Storyboard 或 `AnimateWindowTo` / 手动 timer），时长 90–200ms、缓动 cubic-out；**隐藏时必须停**；
+  不要在空闲时留任何动画/渲染循环（拖动让位/落位 110ms、状态图标弹入 130ms 都是一次性的）。
+- **常驻内存**：收起面板时（`FinishCollapse`）会释放详细层视图内容（`ClearContent`）、必要时 GC，并
+  `TrimHiddenWorkingSet()`（`SetProcessWorkingSetSize(-1,-1)`）；不要删掉，否则用过的视图会让常驻内存超过 40MB。
 - 窗口结构、`SlidingHost`、阴影留白 16 DIP、`Left=-16` 等启动细节见 `HANDOFF.md §2`，别随意改。
 
 ## 5. 修改或添加功能的流程

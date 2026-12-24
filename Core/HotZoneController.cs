@@ -27,6 +27,9 @@ public sealed class HotZoneController : IDisposable
     readonly DispatcherTimer _cooldownTimer;
     readonly Stopwatch _sw = new();
 
+    // 指针贴到屏幕最左上角时底层坐标可能报 -1/-2，按少量容差仍算在判定区内
+    const double EdgeTol = 2.5;
+
     State _state = State.Idle;
     Point _anchor;
     double _scale = 1.0;
@@ -34,6 +37,8 @@ public sealed class HotZoneController : IDisposable
     bool _panelVisible;
     bool _disposed;
     bool _blockedLogged;
+    // 手动收起（Esc/点外/托盘）后指针可能仍停在判定区内：必须先离开再进入才重新计时，避免“关不掉”
+    bool _requireReenter;
 
     public event Action? Triggered;
 
@@ -68,7 +73,7 @@ public sealed class HotZoneController : IDisposable
     {
         try { _scale = NativeMethods.GetDpiForSystem() / 96.0; }
         catch { _scale = 1.0; }
-        _arc.Configure(_settings.ArcRadiusPx, 1.6);
+        _arc.Configure(_settings.ArcRadiusPx, 2.0);
     }
 
     public void SetManualEnabled(bool enabled)
@@ -85,10 +90,18 @@ public sealed class HotZoneController : IDisposable
         if (_state == State.Timing) StopTiming();
     }
 
-    public void OnPanelHidden()
+    public void OnPanelHidden(bool requireReenter)
     {
         _panelVisible = false;
         if (_disposed) return;
+        if (requireReenter)
+        {
+            // 手动收起：不进入冷却自动重计；仅当收起瞬间指针仍停在判定区内时，才要求先离开再进入
+            _cooldownTimer.Stop();
+            if (_state is State.Triggered or State.Cooldown) _state = State.Idle;
+            _requireReenter = NativeMethods.GetCursorPos(out var cur) && InZone(new Point(cur.X, cur.Y));
+            return;
+        }
         if (_state == State.Triggered)
         {
             _state = State.Cooldown;
@@ -96,6 +109,18 @@ public sealed class HotZoneController : IDisposable
             _cooldownTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(1, _settings.CooldownMs));
             _cooldownTimer.Start();
         }
+    }
+
+    /// <summary>锁屏/解锁/休眠恢复后强制复位，丢弃残留的计时与冷却状态。</summary>
+    public void ResetState()
+    {
+        if (_disposed) return;
+        _dwellTimer.Stop();
+        _cooldownTimer.Stop();
+        _arc.HideArc();
+        _state = State.Idle;
+        _requireReenter = true;
+        _blockedLogged = false;
     }
 
     void UpdateHook()
@@ -121,8 +146,8 @@ public sealed class HotZoneController : IDisposable
     bool InZone(Point p)
     {
         double size = _settings.HotZoneSizePx * _scale;
-        // 主屏左上角在屏幕坐标系中固定为 (0,0)
-        return p.X >= 0 && p.Y >= 0 && p.X < size && p.Y < size;
+        // 主屏左上角在屏幕坐标系中固定为 (0,0)；贴边时坐标可能略小于 0，给少量容差
+        return p.X >= -EdgeTol && p.Y >= -EdgeTol && p.X < size && p.Y < size;
     }
 
     /// <summary>进入判定区：全屏 / 游戏 / 演示模式下不触发，否则开始计时。</summary>
@@ -150,9 +175,10 @@ public sealed class HotZoneController : IDisposable
         if (_panelVisible) return;
 
         bool inside = InZone(p);
+        if (!inside) _requireReenter = false;
         if (_state == State.Idle)
         {
-            if (inside && !_cooldownTimer.IsEnabled) TryBeginInZone(p);
+            if (inside && !_requireReenter && !_cooldownTimer.IsEnabled) TryBeginInZone(p);
             return;
         }
 
@@ -205,6 +231,23 @@ public sealed class HotZoneController : IDisposable
             return;
         }
 
+        // 指针顶在角落静止时可能不再有鼠标移动事件：计时期间直接按当前实际光标位置判定
+        if (NativeMethods.GetCursorPos(out var cur))
+        {
+            var p = new Point(cur.X, cur.Y);
+            if (!InZone(p))
+            {
+                StopTiming();
+                return;
+            }
+            double resetPx = _settings.MoveResetPx * _scale;
+            if ((p - _anchor).Length > resetPx)
+            {
+                StartTiming(p); // 锚点与计时都重置
+                return;
+            }
+        }
+
         double elapsed = _sw.Elapsed.TotalMilliseconds;
         double dwell = Math.Max(1, _settings.DwellMs);
         _arc.SetProgress(Math.Min(1, elapsed / dwell));
@@ -226,6 +269,7 @@ public sealed class HotZoneController : IDisposable
         _state = State.Idle;
         if (_panelVisible || !EffectiveEnabled) return;
         // 冷却结束后若鼠标仍停在判定区内，直接重新开始计时
+        if (_requireReenter) return;
         if (NativeMethods.GetCursorPos(out var pt))
         {
             var p = new Point(pt.X, pt.Y);

@@ -30,8 +30,19 @@ public static class Diag
 
 public static class AppPaths
 {
-    public static string DataDir { get; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TodayPanel");
+    public static string DataDir { get; } = ResolveDataDir();
+
+    static string ResolveDataDir()
+    {
+        // 测试/隔离用：设置 TODAYPANEL_DATA_DIR 可把数据目录指到别处
+        var ov = Environment.GetEnvironmentVariable("TODAYPANEL_DATA_DIR");
+        if (!string.IsNullOrWhiteSpace(ov))
+        {
+            try { return Path.GetFullPath(ov); }
+            catch { return ov; }
+        }
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TodayPanel");
+    }
 
     public static string ExePath => Environment.ProcessPath ?? "";
 }

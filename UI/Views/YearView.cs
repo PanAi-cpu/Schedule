@@ -18,6 +18,8 @@ public sealed class YearView : Grid
         Children.Add(_ug);
     }
 
+    public void ClearContent() => _ug.Children.Clear();
+
     public void SetYear(int year, Func<int, int, int> countInMonth, DateOnly today)
     {
         _ug.Children.Clear();

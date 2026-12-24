@@ -9,20 +9,35 @@ using TodayPanel.Models;
 namespace TodayPanel.Services;
 
 /// <summary>
-/// tasks.json 单文件存储：
+/// tasks.json 单文件存储（schema v2）：
 /// - 启动读一次，之后只走内存
-/// - 修改后 400ms 防抖写入；写临时文件 → Flush(true) → File.Replace（自动留下上一版 .bak）
+/// - 修改后防抖写入；写前先把上一份好文件复制为 .bak，再原地覆盖 + Flush(true)
 /// - 原文件损坏：改名为 tasks.corrupt-时间戳.json，先尝试从 .bak 恢复，失败才空列表启动
+/// - v1 → v2：任务补 order 字段；首次写 v2 前额外保留 tasks.json.v1.bak
+/// - 读到更高版本（未来）文件：只读保护，不覆盖原文件
 /// </summary>
 public sealed class TaskStore
 {
-    const int SchemaVersion = 1;
+    public const int SchemaVersion = 2;
+    const int SaveDebounceMs = 400;
+    const int DiaryDebounceMs = 900;
+    const int MaxDiaryLength = 20000;
+    const int MaxGoalLength = 1000;
 
     sealed class FileModel
     {
         public int Version { get; set; } = SchemaVersion;
         public List<TaskItem> Tasks { get; set; } = new();
+        public Dictionary<string, List<MonthGoal>>? MonthGoals { get; set; }
+        public Dictionary<string, string>? Diary { get; set; }
     }
+
+    sealed record ParsedFile(
+        List<TaskItem> Tasks,
+        Dictionary<string, List<MonthGoal>> Goals,
+        Dictionary<string, string> Diary,
+        int Version,
+        int Dropped);
 
     static readonly JsonSerializerOptions JsonOpts = new()
     {
@@ -32,24 +47,41 @@ public sealed class TaskStore
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
         ReadCommentHandling = JsonCommentHandling.Skip,
         AllowTrailingCommas = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
+
+    static readonly Regex DateKeyRx = new(@"^\d{4}-\d{2}-\d{2}$", RegexOptions.Compiled);
+    static readonly Regex MonthKeyRx = new(@"^\d{4}-\d{2}$", RegexOptions.Compiled);
 
     readonly string _dir;
     readonly string _path;
     readonly DispatcherTimer _saveTimer;
     List<TaskItem> _tasks = new();
+    Dictionary<string, List<MonthGoal>> _goals = new();
+    Dictionary<string, string> _diary = new();
     bool _dirty;
+    bool _readOnly;
+    bool _migrationBackupDone = true;
+    string? _saveError;
 
-    /// <summary>启动时若发生损坏/恢复，这里给出提示文案；正常为 null</summary>
+    /// <summary>启动时若发生损坏/恢复/忽略无效记录，这里给出提示文案；正常为 null</summary>
     public string? LoadNotice { get; private set; }
 
+    /// <summary>最近一次写盘的错误提示；保存成功后清空</summary>
+    public string? SaveError => _saveError;
+
+    public bool IsReadOnly => _readOnly;
+
+    /// <summary>任务数据变化（不含日记与月目标，它们由各自界面就地刷新）</summary>
     public event Action? Changed;
+
+    public event Action? SaveStateChanged;
 
     public TaskStore(string dir)
     {
         _dir = dir;
         _path = Path.Combine(dir, "tasks.json");
-        _saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+        _saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(SaveDebounceMs) };
         _saveTimer.Tick += (_, _) => { _saveTimer.Stop(); SaveNow(); };
     }
 
@@ -60,12 +92,18 @@ public sealed class TaskStore
     public List<TaskItem> ForDate(DateOnly day)
     {
         var key = day.ToString("yyyy-MM-dd");
-        return _tasks.Where(t => t.Date == key).OrderBy(t => t.MinuteOfDay).ThenBy(t => t.CreatedAt).ToList();
+        return _tasks.Where(t => t.Date == key)
+            .OrderBy(t => t.Order ?? int.MaxValue)
+            .ThenBy(t => t.MinuteOfDay)
+            .ThenBy(t => t.CreatedAt)
+            .ToList();
     }
 
     public int CountOn(DateOnly day) => _tasks.Count(t => t.Day == day);
 
     public int CountInMonth(int year, int month) => _tasks.Count(t => t.Day.Year == year && t.Day.Month == month);
+
+    // ======================= 加载与迁移 =======================
 
     public void Load()
     {
@@ -73,13 +111,28 @@ public sealed class TaskStore
         if (!File.Exists(_path))
         {
             _tasks = new();
+            _goals = new();
+            _diary = new();
+            _migrationBackupDone = true;
             return;
         }
 
         try
         {
-            _tasks = ReadFile(_path);
-            EnforceSingleDoing();
+            var parsed = ReadFile(_path);
+            if (parsed.Version > SchemaVersion)
+            {
+                _readOnly = true;
+                _tasks = new();
+                _goals = new();
+                _diary = new();
+                LoadNotice = "数据文件来自更新版本的程序，已进入只读保护（不会覆盖原文件）。请升级到新版本后再使用。";
+                Diag.Log($"tasks.json version {parsed.Version} > {SchemaVersion}: read-only");
+                return;
+            }
+            ApplyParsed(parsed);
+            _migrationBackupDone = parsed.Version >= SchemaVersion;
+            if (parsed.Dropped > 0) AppendNotice($"已忽略 {parsed.Dropped} 条无效的目标/日记记录。");
             return;
         }
         catch (Exception ex)
@@ -101,12 +154,17 @@ public sealed class TaskStore
         {
             try
             {
-                _tasks = ReadFile(bak);
-                EnforceSingleDoing();
-                LoadNotice = "数据文件损坏，已从 .bak 备份恢复。";
-                _dirty = true;
-                ScheduleSave();
-                return;
+                var parsed = ReadFile(bak);
+                if (parsed.Version <= SchemaVersion)
+                {
+                    ApplyParsed(parsed);
+                    _migrationBackupDone = parsed.Version >= SchemaVersion;
+                    LoadNotice = "数据文件损坏，已从 .bak 备份恢复。";
+                    if (parsed.Dropped > 0) AppendNotice($"已忽略 {parsed.Dropped} 条无效的目标/日记记录。");
+                    _dirty = true;
+                    ScheduleSave();
+                    return;
+                }
             }
             catch
             {
@@ -115,13 +173,45 @@ public sealed class TaskStore
         }
 
         _tasks = new();
+        _goals = new();
+        _diary = new();
         LoadNotice = "数据文件损坏，原文件已另存备份，已用空列表启动。";
     }
 
-    static List<TaskItem> ReadFile(string path)
+    void ApplyParsed(ParsedFile parsed)
+    {
+        _tasks = parsed.Tasks;
+        _goals = parsed.Goals;
+        _diary = parsed.Diary;
+        EnforceSingleDoing();
+        NormalizeOrders(_tasks);
+    }
+
+    void AppendNotice(string extra)
+    {
+        LoadNotice = string.IsNullOrEmpty(LoadNotice) ? extra : LoadNotice + " " + extra;
+    }
+
+    static void NormalizeOrders(List<TaskItem> tasks)
+    {
+        foreach (var grp in tasks.GroupBy(t => t.Date))
+        {
+            var ordered = grp.OrderBy(t => t.Order ?? int.MaxValue)
+                .ThenBy(t => t.MinuteOfDay)
+                .ThenBy(t => t.CreatedAt)
+                .ToList();
+            for (int i = 0; i < ordered.Count; i++) ordered[i].Order = i;
+        }
+    }
+
+    static ParsedFile ReadFile(string path)
     {
         var text = File.ReadAllText(path, Encoding.UTF8);
         var model = JsonSerializer.Deserialize<FileModel>(text, JsonOpts) ?? throw new InvalidDataException("empty file");
+        int version = model.Version <= 0 ? 1 : model.Version;
+        if (version > SchemaVersion)
+            return new ParsedFile(new(), new(), new(), version, 0);
+
         var list = model.Tasks ?? throw new InvalidDataException("no tasks array");
         var seen = new HashSet<string>();
         var clean = new List<TaskItem>(list.Count);
@@ -142,7 +232,55 @@ public sealed class TaskStore
             if (!seen.Add(t.Id)) t.Id = Guid.NewGuid().ToString("N");
             clean.Add(t);
         }
-        return clean;
+
+        int dropped = 0;
+        var goals = new Dictionary<string, List<MonthGoal>>();
+        if (model.MonthGoals != null)
+        {
+            foreach (var (month, items) in model.MonthGoals)
+            {
+                bool validKey = !string.IsNullOrEmpty(month) && MonthKeyRx.IsMatch(month)
+                    && DateOnly.TryParseExact(month + "-01", "yyyy-MM-dd", out _);
+                if (!validKey)
+                {
+                    dropped += items?.Count ?? 1;
+                    continue;
+                }
+                if (items == null) continue;
+                var cleanG = new List<MonthGoal>();
+                var seenG = new HashSet<string>();
+                foreach (var g in items)
+                {
+                    if (g == null) { dropped++; continue; }
+                    g.Text = OneLine(g.Text ?? "", MaxGoalLength);
+                    if (g.Text.Length == 0) { dropped++; continue; }
+                    if (string.IsNullOrEmpty(g.Id)) g.Id = Guid.NewGuid().ToString("N");
+                    if (!seenG.Add(g.Id)) g.Id = Guid.NewGuid().ToString("N");
+                    if (g.CreatedAt == default) g.CreatedAt = DateTime.Now;
+                    cleanG.Add(g);
+                }
+                if (cleanG.Count > 0) goals[month] = cleanG;
+            }
+        }
+
+        var diary = new Dictionary<string, string>();
+        if (model.Diary != null)
+        {
+            foreach (var (day, val) in model.Diary)
+            {
+                if (string.IsNullOrEmpty(day) || !DateKeyRx.IsMatch(day)
+                    || !DateOnly.TryParseExact(day, "yyyy-MM-dd", out _))
+                {
+                    dropped++;
+                    continue;
+                }
+                if (val == null) { dropped++; continue; }
+                if (string.IsNullOrWhiteSpace(val)) continue;
+                diary[day] = val.Length > MaxDiaryLength ? val[..MaxDiaryLength] : val;
+            }
+        }
+
+        return new ParsedFile(clean, goals, diary, version, dropped);
     }
 
     void EnforceSingleDoing()
@@ -151,7 +289,7 @@ public sealed class TaskStore
         for (int i = 1; i < doing.Count; i++) doing[i].State = TaskState.Todo;
     }
 
-    // ---------- 修改操作（只在 UI 线程调用） ----------
+    // ======================= 任务修改操作（只在 UI 线程调用） =======================
 
     public TaskItem Add(DateOnly day, TimeSpan time, string title)
     {
@@ -159,11 +297,17 @@ public sealed class TaskStore
         {
             Date = day.ToString("yyyy-MM-dd"),
             Time = $"{(int)time.TotalHours:00}:{time.Minutes:00}",
-            Title = title.Trim(),
+            Title = OneLine(title, 500),
             State = TaskState.Todo,
             CreatedAt = DateTime.Now,
         };
+        // 新任务插到时间顺序上的位置（在同类时间之后），拖动改过的顺序仍保持不变
+        var list = ForDate(day);
+        int idx = list.FindIndex(x => x.MinuteOfDay > t.MinuteOfDay);
+        if (idx < 0) idx = list.Count;
+        list.Insert(idx, t);
         _tasks.Add(t);
+        ApplyDayOrder(list);
         Touch();
         return t;
     }
@@ -191,50 +335,198 @@ public sealed class TaskStore
     public void Update(TaskItem t, TimeSpan time, string title)
     {
         t.Time = $"{(int)time.TotalHours:00}:{time.Minutes:00}";
-        t.Title = title.Trim();
+        t.Title = OneLine(title, 500);
         Touch();
     }
 
     public void Remove(TaskItem t)
     {
-        if (_tasks.Remove(t)) Touch();
+        if (!_tasks.Remove(t)) return;
+        ApplyDayOrder(ForDate(t.Day));
+        Touch();
     }
 
-    void Touch()
+    /// <summary>把某天任务按给定 id 顺序重排（未列出的任务保持原有相对顺序排在最后）</summary>
+    public void ApplyOrder(DateOnly day, IReadOnlyList<string> orderedIds)
+    {
+        var key = day.ToString("yyyy-MM-dd");
+        var dayTasks = _tasks.Where(t => t.Date == key).ToList();
+        if (dayTasks.Count == 0) return;
+        var remaining = dayTasks.ToDictionary(t => t.Id);
+        var result = new List<TaskItem>(dayTasks.Count);
+        foreach (var id in orderedIds)
+        {
+            if (remaining.Remove(id, out var t)) result.Add(t);
+        }
+        foreach (var t in ForDate(day))
+            if (remaining.ContainsKey(t.Id)) result.Add(t);
+        ApplyDayOrder(result);
+        Touch();
+    }
+
+    /// <summary>撤销删除：把任务放回原来的顺序位置</summary>
+    public void Restore(TaskItem t, int index)
+    {
+        if (_tasks.Contains(t)) return;
+        _tasks.Add(t);
+        var list = ForDate(t.Day).Where(x => !ReferenceEquals(x, t)).ToList();
+        index = Math.Clamp(index, 0, list.Count);
+        list.Insert(index, t);
+        ApplyDayOrder(list);
+        Touch();
+    }
+
+    void ApplyDayOrder(List<TaskItem> ordered)
+    {
+        for (int i = 0; i < ordered.Count; i++) ordered[i].Order = i;
+    }
+
+    static string OneLine(string text, int maxLen)
+    {
+        var s = Regex.Replace(text ?? "", @"[\r\n\t]+", " ").Trim();
+        return s.Length > maxLen ? s[..maxLen] : s;
+    }
+
+    // ======================= 月目标 =======================
+
+    public List<MonthGoal> GoalsForMonth(DateOnly month)
+    {
+        var key = month.ToString("yyyy-MM");
+        return _goals.TryGetValue(key, out var list) ? list : new List<MonthGoal>();
+    }
+
+    public MonthGoal AddGoal(DateOnly month, string text)
+    {
+        var g = new MonthGoal { Text = OneLine(text, MaxGoalLength), CreatedAt = DateTime.Now };
+        var key = month.ToString("yyyy-MM");
+        if (!_goals.TryGetValue(key, out var list)) _goals[key] = list = new List<MonthGoal>();
+        list.Add(g);
+        MarkDirty(notify: false);
+        return g;
+    }
+
+    public void ToggleGoal(MonthGoal g)
+    {
+        g.Done = !g.Done;
+        MarkDirty(notify: false);
+    }
+
+    public void UpdateGoal(MonthGoal g, string text)
+    {
+        var tx = OneLine(text, MaxGoalLength);
+        if (tx.Length == 0 || tx == g.Text) return;
+        g.Text = tx;
+        MarkDirty(notify: false);
+    }
+
+    public void RemoveGoal(DateOnly month, MonthGoal g)
+    {
+        var key = month.ToString("yyyy-MM");
+        if (!_goals.TryGetValue(key, out var list)) return;
+        if (!list.Remove(g)) return;
+        if (list.Count == 0) _goals.Remove(key);
+        MarkDirty(notify: false);
+    }
+
+    // ======================= 日记 =======================
+
+    public string DiaryFor(DateOnly day)
+    {
+        var key = day.ToString("yyyy-MM-dd");
+        return _diary.TryGetValue(key, out var s) ? s : "";
+    }
+
+    public void SetDiary(DateOnly day, string text)
+    {
+        var key = day.ToString("yyyy-MM-dd");
+        text ??= "";
+        if (text.Length > MaxDiaryLength) text = text[..MaxDiaryLength];
+        var existing = _diary.TryGetValue(key, out var cur) ? cur : "";
+        if (text == existing) return;
+        if (string.IsNullOrWhiteSpace(text)) _diary.Remove(key);
+        else _diary[key] = text;
+        // 日记打字较频繁：用更长的防抖，且不触发任务列表重建
+        MarkDirty(notify: false, delay: DiaryDebounceMs);
+    }
+
+    // ======================= 保存 =======================
+
+    void Touch() => MarkDirty(notify: true);
+
+    void MarkDirty(bool notify, int delay = SaveDebounceMs)
     {
         _dirty = true;
-        Changed?.Invoke();
-        ScheduleSave();
+        if (notify) Changed?.Invoke();
+        ScheduleSave(delay);
     }
 
-    void ScheduleSave()
+    void ScheduleSave(int delayMs = SaveDebounceMs)
     {
+        if (_readOnly) return;
         _saveTimer.Stop();
+        _saveTimer.Interval = TimeSpan.FromMilliseconds(delayMs);
         _saveTimer.Start();
     }
 
-    /// <summary>退出前同步落盘</summary>
+    /// <summary>收起面板 / 退出前同步落盘</summary>
     public void Flush()
     {
         _saveTimer.Stop();
-        if (_dirty) SaveNow();
+        if (_dirty && !_readOnly) SaveNow();
+    }
+
+    void SetSaveError(string message)
+    {
+        if (_saveError == message) return;
+        _saveError = message;
+        SaveStateChanged?.Invoke();
     }
 
     void SaveNow()
     {
+        if (_readOnly)
+        {
+            _dirty = false;
+            return;
+        }
         try
         {
             Directory.CreateDirectory(_dir);
-            var json = JsonSerializer.Serialize(new FileModel { Version = SchemaVersion, Tasks = _tasks }, JsonOpts);
+            var model = new FileModel
+            {
+                Version = SchemaVersion,
+                Tasks = _tasks,
+                MonthGoals = _goals.Count > 0 ? _goals : null,
+                Diary = _diary.Count > 0 ? _diary : null,
+            };
+            var json = JsonSerializer.Serialize(model, JsonOpts);
             var bytes = Encoding.UTF8.GetBytes(json);
+
+            // 首次从 v1 升级写入前，额外保留一份原始 v1 文件（.bak 会被后续写入覆盖）
+            if (!_migrationBackupDone && File.Exists(_path))
+            {
+                try
+                {
+                    var v1bak = _path + ".v1.bak";
+                    if (!File.Exists(v1bak)) File.Copy(_path, v1bak);
+                }
+                catch (Exception ex)
+                {
+                    Diag.Log("v1 backup failed: " + ex.Message);
+                }
+                _migrationBackupDone = true;
+            }
 
             for (int attempt = 0; attempt < 5; attempt++)
             {
                 try
                 {
-                    // 1) 先把上一份好文件留作 .bak（写一半崩溃时由 Load 从 .bak 恢复）
+                    // 1) 先把上一份好文件留作 .bak（写一半崩溃时由 Load 从 .bak 恢复）；备份失败不阻断主保存
                     if (File.Exists(_path))
-                        File.Copy(_path, _path + ".bak", overwrite: true);
+                    {
+                        try { File.Copy(_path, _path + ".bak", overwrite: true); }
+                        catch (Exception ex) { Diag.Log("bak copy failed: " + ex.Message); }
+                    }
 
                     // 2) 原地覆盖 tasks.json 并 Flush(true)。
                     //    不用 File.Replace：在启用 EFS 加密的目录（部分机器的 AppData）上
@@ -246,6 +538,11 @@ public sealed class TaskStore
                     }
 
                     _dirty = false;
+                    if (_saveError != null)
+                    {
+                        _saveError = null;
+                        SaveStateChanged?.Invoke();
+                    }
                     return;
                 }
                 catch (Exception ex)
@@ -255,11 +552,15 @@ public sealed class TaskStore
                 }
             }
             _dirty = true;
+            SetSaveError("自动保存失败，数据暂存在内存中，稍后会自动重试。");
+            ScheduleSave(3000);
         }
         catch (Exception ex)
         {
             Diag.Log("save failed: " + ex.Message);
             _dirty = true;
+            SetSaveError("自动保存失败，数据暂存在内存中，稍后会自动重试。");
+            ScheduleSave(3000);
         }
     }
 }

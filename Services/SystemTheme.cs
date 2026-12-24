@@ -31,6 +31,10 @@ public static class SystemTheme
         {
             // 读不到就按浅色
         }
+        // 测试/验收用：不改系统设置，强制指定深浅色（TODAYPANEL_FORCE_LIGHT=1 浅色 / 0 深色）
+        var force = Environment.GetEnvironmentVariable("TODAYPANEL_FORCE_LIGHT");
+        if (force == "1") dark = false;
+        else if (force == "0") dark = true;
         try
         {
             using var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\DWM");

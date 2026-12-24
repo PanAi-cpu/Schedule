@@ -68,6 +68,7 @@
               <RowDefinition Height="Auto"/>
               <RowDefinition Height="*"/>
               <RowDefinition Height="Auto"/>
+              <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
             <!-- 顶部：日期 + 当前时间 + 展开 -->
@@ -97,20 +98,35 @@
               </Grid>
             </Border>
 
-            <!-- 数据提示（文件损坏 / 恢复） -->
-            <Border x:Name="NoticeBar" Grid.Row="1" Margin="12,4,12,0" Padding="10,6,4,6" CornerRadius="6"
-                    Background="{DynamicResource Brush.NoticeBg}" Visibility="Collapsed">
-              <Grid>
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*"/>
-                  <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <TextBlock x:Name="NoticeText" FontSize="11.5" TextWrapping="Wrap" Foreground="{DynamicResource Brush.NoticeText}" VerticalAlignment="Center"/>
-                <Border Grid.Column="1" Padding="8,2" Cursor="Hand" VerticalAlignment="Center" MouseLeftButtonUp="NoticeDismiss_MouseLeftButtonUp">
-                  <TextBlock Text="知道了" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Brush.NoticeText}"/>
-                </Border>
-              </Grid>
-            </Border>
+            <!-- 数据提示（文件损坏 / 恢复 / 保存失败） + 删除撤销条 -->
+            <StackPanel Grid.Row="1">
+              <Border x:Name="NoticeBar" Margin="12,4,12,0" Padding="10,6,4,6" CornerRadius="6"
+                      Background="{DynamicResource Brush.NoticeBg}" Visibility="Collapsed">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBlock x:Name="NoticeText" FontSize="11.5" TextWrapping="Wrap" Foreground="{DynamicResource Brush.NoticeText}" VerticalAlignment="Center"/>
+                  <Border x:Name="NoticeDismissBtn" Grid.Column="1" Padding="8,2" Cursor="Hand" VerticalAlignment="Center" MouseLeftButtonUp="NoticeDismiss_MouseLeftButtonUp">
+                    <TextBlock Text="知道了" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Brush.NoticeText}"/>
+                  </Border>
+                </Grid>
+              </Border>
+              <Border x:Name="UndoBar" Margin="12,4,12,0" Padding="10,5,4,5" CornerRadius="6"
+                      Background="{DynamicResource Brush.NoticeBg}" Visibility="Collapsed">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBlock x:Name="UndoText" FontSize="11.5" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Brush.NoticeText}" VerticalAlignment="Center"/>
+                  <Border Grid.Column="1" Padding="8,2" Cursor="Hand" VerticalAlignment="Center" MouseLeftButtonUp="Undo_MouseLeftButtonUp">
+                    <TextBlock Text="撤销" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Brush.NoticeText}"/>
+                  </Border>
+                </Grid>
+              </Border>
+            </StackPanel>
 
             <!-- 今日任务列表 -->
             <ScrollViewer x:Name="TodayScroll" Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
@@ -127,6 +143,31 @@
                          KeyDown="QuickInput_KeyDown" TextChanged="QuickInput_TextChanged"/>
                 <TextBlock x:Name="QuickPlaceholder" Text="14:00 标题，回车添加" FontSize="13" Foreground="{DynamicResource Brush.TextTertiary}"
                            Margin="8,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+              </Grid>
+            </Border>
+
+            <!-- 今日最下面：按日期记录的日记（独立命名元素，不随任务列表重建） -->
+            <Border x:Name="DiaryBlock" Grid.Row="4" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Brush.Divider}" Margin="12,0,12,0" Padding="0,5,0,7">
+              <Grid>
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="Auto"/>
+                  <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <StackPanel Orientation="Horizontal" Margin="5,0,0,2">
+                  <TextBlock Text="日记" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Brush.TextSecondary}"/>
+                  <TextBlock x:Name="DiaryDateHint" FontSize="10.5" Margin="6,0,0,0" Foreground="{DynamicResource Brush.TextTertiary}" VerticalAlignment="Center"/>
+                </StackPanel>
+                <Grid Grid.Row="1">
+                  <TextBox x:Name="DiaryBox" Height="56" FontSize="12.5" BorderThickness="0" Background="Transparent"
+                           Foreground="{DynamicResource Brush.Text}" CaretBrush="{DynamicResource Brush.Accent}" SelectionBrush="{DynamicResource Brush.Accent}"
+                           AcceptsReturn="True" AcceptsTab="False" TextWrapping="Wrap"
+                           VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                           VerticalContentAlignment="Top" Padding="5,3,5,3" MaxLength="20000"
+                           KeyDown="DiaryBox_KeyDown" TextChanged="DiaryBox_TextChanged"/>
+                  <TextBlock x:Name="DiaryPlaceholder" FontSize="12.5" Foreground="{DynamicResource Brush.TextTertiary}"
+                             Margin="10,5,0,0" VerticalAlignment="Top" IsHitTestVisible="False"
+                             Text="记一下今天…"/>
+                </Grid>
               </Grid>
             </Border>
           </Grid>

@@ -25,6 +25,10 @@ public sealed class TaskItem
 
     public DateTime CreatedAt { get; set; } = DateTime.Now;
 
+    /// <summary>同一天内的手动顺序（0 起）；v1 旧数据缺失时会按时间补齐</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? Order { get; set; }
+
     [JsonIgnore]
     public DateOnly Day => DateOnly.TryParseExact(Date, "yyyy-MM-dd", out var d) ? d : DateOnly.MinValue;
 

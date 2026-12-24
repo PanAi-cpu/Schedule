@@ -281,6 +281,20 @@ public sealed class WeekView : Grid
         return bar;
     }
 
+    /// <summary>收起面板后释放周视图的列头与任务条视觉；再次展开会重建。</summary>
+    public void ClearContent()
+    {
+        for (int i = _bars.Children.Count - 1; i >= 0; i--)
+        {
+            var c = _bars.Children[i];
+            if (!ReferenceEquals(c, _nowLine) && !ReferenceEquals(c, _nowDot)) _bars.Children.RemoveAt(i);
+        }
+        _colHeader.Children.Clear();
+        _nowLine.Visibility = Visibility.Collapsed;
+        _nowDot.Visibility = Visibility.Collapsed;
+        _built = false;
+    }
+
     public void UpdateNow(DateTime now)
     {
         if (!_built) return;
