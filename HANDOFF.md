@@ -78,7 +78,7 @@ UI/Views/YearView.cs     年视图；ClearContent() 收起时释放视觉
 ### PanelWindow 要点（改 UI 前必读）
 
 - 窗口结构同 v1（`Root → SlideHost → SurfaceBg + Surface → TodayLayer | DetailLayer`，16 DIP 阴影留白，`Left=Top=-16`）。
-- 今日层 `TodayLayer` 行：`Header` / `NoticeStack(NoticeBar + UndoBar)` / `TodayScroll(Focusable) → TaskList` / `QuickInput` / `DiaryBlock`。
+- 今日层 `TodayLayer` 行：`Header` / `NoticeStack(NoticeBar + UndoBar)` / `TodayScroll(Focusable) → TaskList` / `QuickInput`（聚焦展开 `QuickOptions`：`QuickDate` / `QuickTime` / 添加 / 取消 / 行内错误）/ `DiaryBlock`。展开时把 `QuickOptionsH` 计入高度预算。
   高度常量：`HeaderBlockH 44 / FooterBlockH 42 / DiaryBlockH 88 / UndoBlockH 34 / NoticeBlockH 40 / ListPadH 6 / RowH 34 / FoldRowH 30`。
   `TaskList` 仍会被 `RefreshTodayList()` 全量重建；**DiaryBox 是独立命名 XAML 元素**，不随重建重置文本/焦点；日记用 `_diaryLoading` + `_diaryShownDate` 防循环保存。
 - **拖动排序**（状态字段：`_pendingRow/_pendingTask/_dragActive/_dragSettling/_dragId/_dragRow/_dragTransform/_dragGrab/_dragOffset/_dragFrom/_dragTo/_scrollTimer`）：
@@ -89,7 +89,7 @@ UI/Views/YearView.cs     年视图；ClearContent() 收起时释放视觉
   - 拖动期间 `IsDragging` 让移出收起 / MaybeCollapse / reenter tick 全部跳过；结束调用 `ResumeLeaveIfOutside()`。
 - **撤销删除**：`DeleteTask` 记录 `_undoTask/_undoIndex` 并启动 6s `_undoTimer`，`UndoBar` 显示；`Ctrl+Z` 或点“撤销”→ `PerformUndo` → `store.Restore`；切换日期 / 展开详细层 / 收起时 `ClearUndo`。
 - **日记**：`LoadDiaryForViewDate()` 在所有 `_viewDate` 变更处调用（ShowPanel / FinishCollapse / BackToday / CollapseToTodayFromDetail / OnWeekTaskClicked / OnMonthDayClicked / ApplyDayRollover）；`DiaryBox_KeyDown` 处理 IME/Esc/Tab；`IsTyping` 包含 `DiaryBox.IsKeyboardFocused`；`OnTextInputLostFocus` 里 Flush + 尝试补做跨日切换 + 恢复移出计时。
-- **Tab 焦点链**：列表 → `QuickInput` → `DiaryBox` → 列表。详细层月视图：`DetailFocus` ↔ `MonthView` 目标区（`HandleKey` 在 `HandleDetailKey` 最前拦截；TextBox 自身处理输入与 PageUp/PageDown→`ShiftRequested`）。
+- **Tab 焦点链**：列表 → `QuickInput` → `QuickDate` → `QuickTime` → 添加/取消；日记单独点击。详细层月视图：`DetailFocus` ↔ `MonthView` 目标区（`HandleKey` 在 `HandleDetailKey` 最前拦截；TextBox 自身处理输入与 PageUp/PageDown→`ShiftRequested`）。
 - **收起 / 焦点**：
   - `Collapsed` 事件现在是 `Action<CollapseReason>`；App 里以 `reason != CollapseReason.MouseLeave` 作为 `OnPanelHidden(requireReenter)`。
   - `Window_Deactivated`：`_showAge<300ms` 只记日志并启动 `_deactCheckTimer`（约 340ms 后复核前台，仍非本面板则立即收起）；`Activated` 时停表。

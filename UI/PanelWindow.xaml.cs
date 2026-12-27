@@ -31,6 +31,7 @@ public partial class PanelWindow : Window
     const double FoldRowH = 30;
     const double HeaderBlockH = 44;
     const double FooterBlockH = 42;
+    const double QuickOptionsH = 38;
     const double NoticeBlockH = 40;
     const double UndoBlockH = 34;
     const double DiaryBlockH = 88;
@@ -72,6 +73,9 @@ public partial class PanelWindow : Window
     double _panelH;
     bool _acrylic;
     bool _awaitingReenter;
+    bool _quickExpanded;
+    bool _quickCalendarOpen;
+    bool _quickHasError;
 
     readonly List<TaskItem> _visibleTasks = new();
     readonly Dictionary<string, Border> _rowByTaskId = new();
@@ -385,6 +389,7 @@ public partial class PanelWindow : Window
         TodayLayer.Visibility = Visibility.Visible;
         DetailLayer.Visibility = Visibility.Collapsed;
         if (QuickInput.Text.Length > 0) QuickInput.Text = "";
+        CloseQuickComposer();
         ClearUndo();
         ResetDragState();
         _month.ResetInput();
@@ -611,6 +616,9 @@ public partial class PanelWindow : Window
     // ======================= 今日层 =======================
 
     bool IsTyping => QuickInput.IsKeyboardFocused
+        || QuickTime.IsKeyboardFocused
+        || QuickDate.IsKeyboardFocusWithin
+        || _quickCalendarOpen
         || DiaryBox.IsKeyboardFocused
         || (_editBox != null && _editBox.IsKeyboardFocused)
         || (_layer == Layer.Detail && _month.IsTyping);
@@ -669,7 +677,7 @@ public partial class PanelWindow : Window
         double maxH = Math.Max(200, workH * TodayMaxRatio);
         double noticeBlock = _noticeVisible ? NoticeBlockH : 0;
         double undoBlock = _undoTask != null ? UndoBlockH : 0;
-        double fixedH = HeaderBlockH + FooterBlockH + DiaryBlockH + noticeBlock + undoBlock;
+        double fixedH = HeaderBlockH + FooterBlockH + (_quickExpanded ? QuickOptionsH : 0) + (_quickHasError ? 17 : 0) + DiaryBlockH + noticeBlock + undoBlock;
 
         int capacity = Math.Max(1, (int)Math.Floor((maxH - fixedH - ListPadH) / RowH));
         bool foldDone = false;
@@ -698,7 +706,7 @@ public partial class PanelWindow : Window
             }.SR(TextBlock.ForegroundProperty, "Brush.TextSecondary"));
             empty.Children.Add(new TextBlock
             {
-                Text = "在下方输入「14:00 标题」，回车添加",
+                Text = "点下方添加日程，先写标题",
                 FontSize = 11,
                 Margin = new Thickness(0, 5, 0, 0),
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -1885,6 +1893,7 @@ public partial class PanelWindow : Window
     void Window_Deactivated(object? sender, EventArgs e)
     {
         if (!_isOpen) return;
+        if (_quickCalendarOpen) return;
         // 刚唤起时的激活切换可能产生瞬时的 WA_INACTIVE（前台暂时为空 / 被上一窗口回弹），先宽限；
         // 宽限结束再复核一次，避免真实失焦被吞掉
         if (_showAge.ElapsedMilliseconds < 300)
@@ -2004,6 +2013,66 @@ public partial class PanelWindow : Window
     void QuickInput_TextChanged(object sender, TextChangedEventArgs e)
     {
         QuickPlaceholder.Visibility = QuickInput.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (_quickHasError) SetQuickError(null);
+    }
+
+    void QuickInput_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e) => OpenQuickComposer();
+
+    void OpenQuickComposer()
+    {
+        if (_quickExpanded) return;
+        _quickExpanded = true;
+        var now = DateTime.Now;
+        var minute = ((now.Minute / 30) + 1) * 30;
+        var day = _viewDate;
+        if (_viewDate == DateOnly.FromDateTime(now) && now.Hour == 23 && minute == 60) day = day.AddDays(1);
+        QuickDate.SelectedDate = day.ToDateTime(TimeOnly.MinValue);
+        QuickTime.Text = $"{(now.Hour + minute / 60) % 24:00}:{minute % 60:00}";
+        QuickOptions.Visibility = Visibility.Visible;
+        ResizeQuickComposer();
+    }
+
+    void CloseQuickComposer()
+    {
+        _quickExpanded = false;
+        _quickCalendarOpen = false;
+        QuickOptions.Visibility = Visibility.Collapsed;
+        SetQuickError(null);
+        ResizeQuickComposer();
+    }
+
+    void ResizeQuickComposer()
+    {
+        if (_isOpen && _layer == Layer.Today) AnimateWindowTo(TodayW, RefreshTodayList());
+    }
+
+    void SetQuickError(string? message)
+    {
+        _quickHasError = message != null;
+        QuickError.Text = message ?? "";
+        QuickError.Visibility = message != null ? Visibility.Visible : Visibility.Collapsed;
+        ResizeQuickComposer();
+    }
+
+    void QuickCancel_Click(object sender, RoutedEventArgs e)
+    {
+        QuickInput.Clear();
+        CloseQuickComposer();
+        FocusSelf();
+    }
+
+    void QuickAdd_Click(object sender, RoutedEventArgs e) => CommitQuickInput();
+
+    void QuickDate_CalendarOpened(object sender, RoutedEventArgs e) => _quickCalendarOpen = true;
+
+    void QuickDate_CalendarClosed(object sender, RoutedEventArgs e) => _quickCalendarOpen = false;
+
+    void QuickTime_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.ImeProcessed) return;
+        if (e.Key == Key.Enter) { e.Handled = true; CommitQuickInput(); }
+        else if (e.Key == Key.Escape) { e.Handled = true; QuickCancel_Click(sender, new RoutedEventArgs()); }
+        else if (e.Key == Key.Tab) { e.Handled = true; QuickAdd.Focus(); }
     }
 
     void QuickInput_KeyDown(object sender, KeyEventArgs e)
@@ -2017,25 +2086,60 @@ public partial class PanelWindow : Window
         else if (e.Key == Key.Escape)
         {
             e.Handled = true;
-            Collapse(CollapseReason.Esc);
+            QuickCancel_Click(sender, new RoutedEventArgs());
         }
         else if (e.Key == Key.Tab)
         {
             e.Handled = true;
-            DiaryBox.Focus();
+            OpenQuickComposer();
+            QuickDate.Focus();
         }
     }
 
     void CommitQuickInput()
     {
         var text = QuickInput.Text;
-        if (string.IsNullOrWhiteSpace(text)) return;
-        var def = TimeSpan.FromHours(DateTime.Now.Hour);
-        if (!QuickParser.TryParse(text, def, out var time, out var title)) return;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            SetQuickError("先写日程标题");
+            QuickInput.Focus();
+            return;
+        }
+        if (QuickDate.SelectedDate is not { } date)
+        {
+            SetQuickError("请选择日期");
+            QuickDate.Focus();
+            return;
+        }
+        if (!TimeOnly.TryParseExact(QuickTime.Text.Trim().Replace('：', ':'), new[] { "H:mm", "HH:mm" },
+                System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var parsedTime))
+        {
+            SetQuickError("时间请填 09:30 格式");
+            QuickTime.Focus();
+            QuickTime.SelectAll();
+            return;
+        }
+        var time = parsedTime.ToTimeSpan();
+        // 原有“14:00 标题”速记仍可用，显式时间优先于下方时间框。
+        if (!QuickParser.TryParse(text, time, out time, out var title))
+        {
+            SetQuickError("标题或时间格式有误");
+            QuickInput.Focus();
+            return;
+        }
 
         QuickInput.Text = "";
-        var added = _store.Add(_viewDate, time, title);
+        var day = DateOnly.FromDateTime(date);
+        var added = _store.Add(day, time, title);
+        if (day != _viewDate)
+        {
+            _viewDate = day;
+            _viewIsToday = day == DateOnly.FromDateTime(DateTime.Now);
+            LoadDiaryForViewDate();
+        }
         _selectedId = added.Id;
+        QuickDate.SelectedDate = day.ToDateTime(TimeOnly.MinValue);
+        SetQuickError(null);
         Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
         {
             if (_isOpen && _layer == Layer.Today)

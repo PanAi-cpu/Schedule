@@ -70,7 +70,7 @@
   详细层是 `DetailFocus`，统一走 `FocusSelf()`；新的可聚焦区域要明确它的焦点落点和 `Tab` 去向。
 - **键盘**：`Window_PreviewKeyDown` 先放行 `Key.ImeProcessed` 和 `TextBox` 来源；新输入框自己处理
   Enter/Esc/Tab，且首行 `if (e.Key == Key.ImeProcessed) return;`（输入法组合中回车不提交、Esc 先取消组合）。
-  今日层 Tab 链：列表 → `QuickInput` → `DiaryBox` → 列表；`Alt+↑↓` 调整顺序（WPF 里 Alt 组合是 `Key.System`，
+  今日层 Tab 链：列表 → `QuickInput` → `QuickDate` → `QuickTime` → 添加/取消；日记单独点击；`Alt+↑↓` 调整顺序（WPF 里 Alt 组合是 `Key.System`，
   `HandleTodayKey` 取 `e.SystemKey`）；详细层月视图 `HandleDetailKey` 最前调用 `_month.HandleKey(e)`，`Tab` 切换
   `DetailFocus` ↔ 目标区；日记 / 目标输入框的 `PageUp/PageDown` 翻月、`Esc` 先退输入再逐层返回。
 - **`TaskList` 的行每次变化都会被 `RefreshTodayList()` 全量重建**：需要跨重建保持状态的东西（拖动、输入框、
@@ -78,7 +78,7 @@
   日记 `DiaryBox` 是独立命名元素，不随任务重建；拖动期间禁止重建，松手一次提交（`CommitDragOrder`）。
   `SetDiary` / 目标操作不触发 `Changed`，避免重建今日列表/月视图。
 - **尺寸预算**：今日层宽 `TodayW = settings.PanelWidthPx`（280–320），高 ≤ 屏 60%（动态算，见 `RefreshTodayList`
-  的常量 `HeaderBlockH/FooterBlockH/DiaryBlockH/UndoBlockH/NoticeBlockH/RowH/FoldRowH/ListPadH`）；详细层宽 720、高 ≤ 屏 80%
+  的常量 `HeaderBlockH/FooterBlockH/QuickOptionsH/DiaryBlockH/UndoBlockH/NoticeBlockH/RowH/FoldRowH/ListPadH`）；详细层宽 720、高 ≤ 屏 80%
   （封顶 668 DIP）；月视图 `MinTotalH 506`（月历 338 + 目标区 168），小于此高度内部滚动。
   往今日层加内容或往详细层加区域必须把高度算进预算/滚动，不能撑破或挤没已有区域。
 - **动画**：轻量（Storyboard 或 `AnimateWindowTo` / 手动 timer），时长 90–200ms、缓动 cubic-out；**隐藏时必须停**；

@@ -25,6 +25,9 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- 安装器是独立项目，主应用不得递归编译其源码和 obj 文件。 -->
+    <Compile Remove="tools\installer\**\*.cs" />
+    <Page Remove="tools\installer\**\*.xaml" />
     <!-- 更积极地回收以期降低常驻内存 -->
     <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
   </ItemGroup>
