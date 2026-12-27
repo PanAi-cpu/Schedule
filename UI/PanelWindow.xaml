@@ -134,35 +134,20 @@
               <StackPanel x:Name="TaskList"/>
             </ScrollViewer>
 
-            <!-- 标题优先的快速新建；聚焦后展开日期与时间 -->
+            <!-- 底部快捷输入行 -->
             <Border Grid.Row="3" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Brush.Divider}" Margin="12,0,12,0" Padding="0,1,0,3">
-              <StackPanel>
-                <Grid>
-                  <TextBox x:Name="QuickInput" BorderThickness="0" Background="Transparent" Foreground="{DynamicResource Brush.Text}"
-                           CaretBrush="{DynamicResource Brush.Accent}" SelectionBrush="{DynamicResource Brush.Accent}"
-                           FontSize="13" Padding="5,8,5,8" VerticalContentAlignment="Center" MaxLength="200"
-                           GotKeyboardFocus="QuickInput_GotKeyboardFocus" KeyDown="QuickInput_KeyDown" TextChanged="QuickInput_TextChanged"/>
-                  <TextBlock x:Name="QuickPlaceholder" Text="+ 添加日程，先写标题" FontSize="13" Foreground="{DynamicResource Brush.TextTertiary}"
-                             Margin="8,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
-                </Grid>
-                <Grid x:Name="QuickOptions" Visibility="Collapsed" Margin="4,0,0,4" Height="34">
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="118"/>
-                    <ColumnDefinition Width="56"/>
-                    <ColumnDefinition Width="*"/>
-                  </Grid.ColumnDefinitions>
-                  <DatePicker x:Name="QuickDate" Grid.Column="0" FontSize="11" VerticalAlignment="Center" SelectedDateFormat="Short"
-                              CalendarOpened="QuickDate_CalendarOpened" CalendarClosed="QuickDate_CalendarClosed"/>
-                  <TextBox x:Name="QuickTime" Grid.Column="1" FontSize="11" Text="09:00" MaxLength="5" Margin="3,1,0,1"
-                           VerticalContentAlignment="Center" HorizontalContentAlignment="Center" KeyDown="QuickTime_KeyDown"/>
-                  <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                    <Button x:Name="QuickCancel" Content="取消" FontSize="11" Padding="3,2" Margin="0,0,4,0" Click="QuickCancel_Click"/>
-                    <Button x:Name="QuickAdd" Content="添加" FontSize="11" Padding="6,2" Click="QuickAdd_Click"/>
-                  </StackPanel>
-                </Grid>
-                <TextBlock x:Name="QuickError" Visibility="Collapsed" FontSize="10.5" Margin="6,0,0,3"
-                           Foreground="{DynamicResource Brush.Accent}"/>
-              </StackPanel>
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="68"/></Grid.ColumnDefinitions>
+                <TextBox x:Name="QuickInput" BorderThickness="0" Background="Transparent" Foreground="{DynamicResource Brush.Text}"
+                         CaretBrush="{DynamicResource Brush.Accent}" SelectionBrush="{DynamicResource Brush.Accent}"
+                         FontSize="13" Padding="5,8,5,8" VerticalContentAlignment="Center"
+                         KeyDown="QuickInput_KeyDown" TextChanged="QuickInput_TextChanged"/>
+                <TextBlock x:Name="QuickPlaceholder" Text="快速记录…" FontSize="13" Foreground="{DynamicResource Brush.TextTertiary}"
+                           Margin="8,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                <Border Grid.Column="1" Background="{DynamicResource Brush.AccentSoft}" CornerRadius="5" Margin="0,5,0,5" Cursor="Hand" MouseLeftButtonUp="Header_MouseLeftButtonUp">
+                  <TextBlock Text="时间轴" Foreground="{DynamicResource Brush.Accent}" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+              </Grid>
             </Border>
 
             <!-- 今日最下面：按日期记录的日记（独立命名元素，不随任务列表重建） -->
@@ -203,6 +188,9 @@
               <Border Background="{DynamicResource Brush.SegmentBg}" CornerRadius="8" Padding="2"
                       VerticalAlignment="Center" HorizontalAlignment="Left">
                 <StackPanel Orientation="Horizontal">
+                  <Border x:Name="TabDay" CornerRadius="6" Padding="14,4,14,5" Background="Transparent" Cursor="Hand" MouseLeftButtonUp="TabDay_MouseLeftButtonUp">
+                    <TextBlock x:Name="TabDayText" Text="日" FontSize="12.5" Foreground="{DynamicResource Brush.TextSecondary}"/>
+                  </Border>
                   <Border x:Name="TabWeek" CornerRadius="6" Padding="14,4,14,5" Background="Transparent" Cursor="Hand"
                           MouseLeftButtonUp="TabWeek_MouseLeftButtonUp">
                     <TextBlock x:Name="TabWeekText" Text="周" FontSize="12.5" Foreground="{DynamicResource Brush.TextSecondary}"/>

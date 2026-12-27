@@ -31,7 +31,6 @@ public partial class PanelWindow : Window
     const double FoldRowH = 30;
     const double HeaderBlockH = 44;
     const double FooterBlockH = 42;
-    const double QuickOptionsH = 38;
     const double NoticeBlockH = 40;
     const double UndoBlockH = 34;
     const double DiaryBlockH = 88;
@@ -50,7 +49,7 @@ public partial class PanelWindow : Window
     };
 
     enum Layer { Today, Detail }
-    enum DetailTab { Week = 0, Month = 1, Year = 2 }
+    enum DetailTab { Day = 0, Week = 1, Month = 2, Year = 3 }
 
     readonly TaskStore _store;
     readonly AppSettings _settings;
@@ -58,7 +57,7 @@ public partial class PanelWindow : Window
     bool _isOpen;
     bool _closing;
     Layer _layer = Layer.Today;
-    DetailTab _tab = DetailTab.Week;
+    DetailTab _tab = DetailTab.Day;
     DateOnly _viewDate = DateOnly.FromDateTime(DateTime.Now);
     DateOnly _focusDate = DateOnly.FromDateTime(DateTime.Now);
     bool _viewIsToday = true;
@@ -73,9 +72,6 @@ public partial class PanelWindow : Window
     double _panelH;
     bool _acrylic;
     bool _awaitingReenter;
-    bool _quickExpanded;
-    bool _quickCalendarOpen;
-    bool _quickHasError;
 
     readonly List<TaskItem> _visibleTasks = new();
     readonly Dictionary<string, Border> _rowByTaskId = new();
@@ -121,6 +117,7 @@ public partial class PanelWindow : Window
     double _sizeW0, _sizeH0, _sizeW1, _sizeH1;
     int _sizeDur;
 
+    readonly DayView _day;
     readonly WeekView _week;
     readonly MonthView _month;
     readonly YearView _year;
@@ -169,6 +166,9 @@ public partial class PanelWindow : Window
             }
         };
 
+        _day = new DayView(_store);
+        _day.LeaveRequested += () => { if (_isOpen && _layer == Layer.Detail) DetailFocus.Focus(); };
+        ViewHost.Children.Add(_day);
         _week = new WeekView(DetailWidth - 32);
         _month = new MonthView();
         _year = new YearView();
@@ -260,7 +260,7 @@ public partial class PanelWindow : Window
         ClearUndo();
         ResetDragState();
         _layer = Layer.Today;
-        _tab = DetailTab.Week;
+        _tab = DetailTab.Day;
 
         TodayLayer.Visibility = Visibility.Visible;
         DetailLayer.Visibility = Visibility.Collapsed;
@@ -324,6 +324,7 @@ public partial class PanelWindow : Window
         if (!_isOpen) return;
         _isOpen = false;
         _closing = true;
+        _day.CancelEditor();
         _leaveTimer.Stop();
         _clockTimer.Stop();
         _sizeTimer?.Stop();
@@ -378,7 +379,7 @@ public partial class PanelWindow : Window
 
         // 还原到首次打开的状态，但只隐藏不销毁
         _layer = Layer.Today;
-        _tab = DetailTab.Week;
+        _tab = DetailTab.Day;
         _editingId = null;
         _editBox = null;
         _selectedId = null;
@@ -389,7 +390,6 @@ public partial class PanelWindow : Window
         TodayLayer.Visibility = Visibility.Visible;
         DetailLayer.Visibility = Visibility.Collapsed;
         if (QuickInput.Text.Length > 0) QuickInput.Text = "";
-        CloseQuickComposer();
         ClearUndo();
         ResetDragState();
         _month.ResetInput();
@@ -400,6 +400,7 @@ public partial class PanelWindow : Window
         {
             // 详细层用过后收起：释放其视觉对象，避免常驻内存随使用次数/视图增长
             _detailUsed = false;
+            _day.ClearContent();
             _week.ClearContent();
             _month.ClearContent();
             _year.ClearContent();
@@ -615,15 +616,12 @@ public partial class PanelWindow : Window
 
     // ======================= 今日层 =======================
 
-    bool IsTyping => QuickInput.IsKeyboardFocused
-        || QuickTime.IsKeyboardFocused
-        || QuickDate.IsKeyboardFocusWithin
-        || _quickCalendarOpen
+    bool IsTyping => (_layer == Layer.Detail && _tab == DetailTab.Day && _day.IsEditing) || QuickInput.IsKeyboardFocused
         || DiaryBox.IsKeyboardFocused
         || (_editBox != null && _editBox.IsKeyboardFocused)
         || (_layer == Layer.Detail && _month.IsTyping);
 
-    bool IsDragging => _dragActive || _dragSettling;
+    bool IsDragging => _dragActive || _dragSettling || (_day?.IsDragging ?? false);
 
     void RefreshNotice()
     {
@@ -677,7 +675,7 @@ public partial class PanelWindow : Window
         double maxH = Math.Max(200, workH * TodayMaxRatio);
         double noticeBlock = _noticeVisible ? NoticeBlockH : 0;
         double undoBlock = _undoTask != null ? UndoBlockH : 0;
-        double fixedH = HeaderBlockH + FooterBlockH + (_quickExpanded ? QuickOptionsH : 0) + (_quickHasError ? 17 : 0) + DiaryBlockH + noticeBlock + undoBlock;
+        double fixedH = HeaderBlockH + FooterBlockH + DiaryBlockH + noticeBlock + undoBlock;
 
         int capacity = Math.Max(1, (int)Math.Floor((maxH - fixedH - ListPadH) / RowH));
         bool foldDone = false;
@@ -706,7 +704,7 @@ public partial class PanelWindow : Window
             }.SR(TextBlock.ForegroundProperty, "Brush.TextSecondary"));
             empty.Children.Add(new TextBlock
             {
-                Text = "点下方添加日程，先写标题",
+                Text = "在下方输入「14:00 标题」，回车添加",
                 FontSize = 11,
                 Margin = new Thickness(0, 5, 0, 0),
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -1582,6 +1580,7 @@ public partial class PanelWindow : Window
 
     void UpdateNowLine()
     {
+        if (_isOpen && _layer == Layer.Detail && _tab == DetailTab.Day) _day.UpdateNow();
         if (_isOpen && _layer == Layer.Detail && _tab == DetailTab.Week) _week.UpdateNow(DateTime.Now);
     }
 
@@ -1596,7 +1595,7 @@ public partial class PanelWindow : Window
         _layer = Layer.Detail;
         _detailUsed = true;
         _focusDate = _viewDate;
-        _tab = DetailTab.Week;
+        _tab = DetailTab.Day;
         TodayLayer.Visibility = Visibility.Collapsed;
         DetailLayer.Visibility = Visibility.Visible;
         RefreshDetail();
@@ -1611,7 +1610,7 @@ public partial class PanelWindow : Window
         _layer = Layer.Today;
         _viewDate = _focusDate;
         _viewIsToday = _viewDate == DateOnly.FromDateTime(DateTime.Now);
-        _tab = DetailTab.Week;
+        _tab = DetailTab.Day;
         _selectedId = null;
         ClearUndo();
         DetailLayer.Visibility = Visibility.Collapsed;
@@ -1626,6 +1625,7 @@ public partial class PanelWindow : Window
     void SetTab(DetailTab tab)
     {
         if (_layer != Layer.Detail || _tab == tab) return;
+        _day.CancelEditor();
         if (_tab == DetailTab.Month && _month.IsGoalFocusWithin) _month.PrepareLeave();
         _tab = tab;
         RefreshDetail();
@@ -1634,9 +1634,11 @@ public partial class PanelWindow : Window
 
     void ShiftPeriod(int dir)
     {
+        _day.CancelEditor();
         bool goalFocus = _layer == Layer.Detail && _tab == DetailTab.Month && _month.IsGoalFocusWithin;
         switch (_tab)
         {
+            case DetailTab.Day: _focusDate = _focusDate.AddDays(dir); break;
             case DetailTab.Week: _focusDate = _focusDate.AddDays(7 * dir); break;
             case DetailTab.Month: _focusDate = _focusDate.AddMonths(dir); break;
             case DetailTab.Year: _focusDate = _focusDate.AddYears(dir); break;
@@ -1654,6 +1656,7 @@ public partial class PanelWindow : Window
         if (_layer != Layer.Detail) return;
         UpdateDetailHeader();
 
+        _day.Visibility = _tab == DetailTab.Day ? Visibility.Visible : Visibility.Collapsed;
         _week.Visibility = _tab == DetailTab.Week ? Visibility.Visible : Visibility.Collapsed;
         _month.Visibility = _tab == DetailTab.Month ? Visibility.Visible : Visibility.Collapsed;
         _year.Visibility = _tab == DetailTab.Year ? Visibility.Visible : Visibility.Collapsed;
@@ -1661,6 +1664,9 @@ public partial class PanelWindow : Window
         var today = DateOnly.FromDateTime(DateTime.Now);
         switch (_tab)
         {
+            case DetailTab.Day:
+                _day.SetDay(_focusDate);
+                break;
             case DetailTab.Week:
             {
                 var start = Ui.StartOfWeek(_focusDate);
@@ -1686,6 +1692,7 @@ public partial class PanelWindow : Window
 
     void UpdateDetailHeader()
     {
+        StyleTab(TabDay, TabDayText, _tab == DetailTab.Day);
         StyleTab(TabWeek, TabWeekText, _tab == DetailTab.Week);
         StyleTab(TabMonth, TabMonthText, _tab == DetailTab.Month);
         StyleTab(TabYear, TabYearText, _tab == DetailTab.Year);
@@ -1693,6 +1700,10 @@ public partial class PanelWindow : Window
         var today = DateOnly.FromDateTime(DateTime.Now);
         switch (_tab)
         {
+            case DetailTab.Day:
+                RangeText.Text = $"{_focusDate.Month}月{_focusDate.Day}日 {Ui.WeekdayName(_focusDate)}";
+                TodayBtn.Visibility = _focusDate != today ? Visibility.Visible : Visibility.Collapsed;
+                break;
             case DetailTab.Week:
             {
                 var s = Ui.StartOfWeek(_focusDate);
@@ -1733,7 +1744,7 @@ public partial class PanelWindow : Window
         _viewDate = t.Day;
         _viewIsToday = _viewDate == DateOnly.FromDateTime(DateTime.Now);
         _selectedId = t.Id;
-        _tab = DetailTab.Week;
+        _tab = DetailTab.Day;
         ClearUndo();
         DetailLayer.Visibility = Visibility.Collapsed;
         TodayLayer.Visibility = Visibility.Visible;
@@ -1748,17 +1759,9 @@ public partial class PanelWindow : Window
     void OnMonthDayClicked(DateOnly d)
     {
         _month.PrepareLeave();
-        _layer = Layer.Today;
-        _viewDate = d;
-        _viewIsToday = d == DateOnly.FromDateTime(DateTime.Now);
-        _selectedId = null;
-        ClearUndo();
-        DetailLayer.Visibility = Visibility.Collapsed;
-        TodayLayer.Visibility = Visibility.Visible;
-        LoadDiaryForViewDate();
-        double h = RefreshTodayList();
-        AnimateWindowTo(TodayW, h);
-        BeginAwaitReenter(h);
+        _focusDate = d;
+        _tab = DetailTab.Day;
+        RefreshDetail();
         FocusSelf();
     }
 
@@ -1775,6 +1778,8 @@ public partial class PanelWindow : Window
     {
         if (e.Key == Key.ImeProcessed) return;   // 输入法组合键交给 IME
         if (e.Handled) return;
+        if (_layer == Layer.Detail && _tab == DetailTab.Day && _day.HandleKey(e)) return;
+        if (_layer == Layer.Detail && _tab == DetailTab.Day && _day.IsEditing && e.Key == Key.Tab) return;
         if (e.OriginalSource is TextBox) return; // 文本框自己处理（快捷输入 / 行内编辑）
         if (!_isOpen) return;
 
@@ -1855,11 +1860,12 @@ public partial class PanelWindow : Window
                 e.Handled = true;
                 if (_tab == DetailTab.Year) SetTab(DetailTab.Month);
                 else if (_tab == DetailTab.Month) SetTab(DetailTab.Week);
+                else if (_tab == DetailTab.Week) SetTab(DetailTab.Day);
                 else CollapseToTodayFromDetail();
                 break;
             case Key.Left:
                 e.Handled = true;
-                if (_tab != DetailTab.Week) SetTab(_tab - 1);
+                if (_tab != DetailTab.Day) SetTab(_tab - 1);
                 break;
             case Key.Right:
                 e.Handled = true;
@@ -1893,7 +1899,6 @@ public partial class PanelWindow : Window
     void Window_Deactivated(object? sender, EventArgs e)
     {
         if (!_isOpen) return;
-        if (_quickCalendarOpen) return;
         // 刚唤起时的激活切换可能产生瞬时的 WA_INACTIVE（前台暂时为空 / 被上一窗口回弹），先宽限；
         // 宽限结束再复核一次，避免真实失焦被吞掉
         if (_showAge.ElapsedMilliseconds < 300)
@@ -1983,6 +1988,8 @@ public partial class PanelWindow : Window
         if (sender is Border b) b.Background = Brushes.Transparent;
     }
 
+    void TabDay_MouseLeftButtonUp(object sender, MouseButtonEventArgs e) => SetTab(DetailTab.Day);
+
     void TabWeek_MouseLeftButtonUp(object sender, MouseButtonEventArgs e) => SetTab(DetailTab.Week);
 
     void TabMonth_MouseLeftButtonUp(object sender, MouseButtonEventArgs e) => SetTab(DetailTab.Month);
@@ -2013,66 +2020,6 @@ public partial class PanelWindow : Window
     void QuickInput_TextChanged(object sender, TextChangedEventArgs e)
     {
         QuickPlaceholder.Visibility = QuickInput.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (_quickHasError) SetQuickError(null);
-    }
-
-    void QuickInput_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e) => OpenQuickComposer();
-
-    void OpenQuickComposer()
-    {
-        if (_quickExpanded) return;
-        _quickExpanded = true;
-        var now = DateTime.Now;
-        var minute = ((now.Minute / 30) + 1) * 30;
-        var day = _viewDate;
-        if (_viewDate == DateOnly.FromDateTime(now) && now.Hour == 23 && minute == 60) day = day.AddDays(1);
-        QuickDate.SelectedDate = day.ToDateTime(TimeOnly.MinValue);
-        QuickTime.Text = $"{(now.Hour + minute / 60) % 24:00}:{minute % 60:00}";
-        QuickOptions.Visibility = Visibility.Visible;
-        ResizeQuickComposer();
-    }
-
-    void CloseQuickComposer()
-    {
-        _quickExpanded = false;
-        _quickCalendarOpen = false;
-        QuickOptions.Visibility = Visibility.Collapsed;
-        SetQuickError(null);
-        ResizeQuickComposer();
-    }
-
-    void ResizeQuickComposer()
-    {
-        if (_isOpen && _layer == Layer.Today) AnimateWindowTo(TodayW, RefreshTodayList());
-    }
-
-    void SetQuickError(string? message)
-    {
-        _quickHasError = message != null;
-        QuickError.Text = message ?? "";
-        QuickError.Visibility = message != null ? Visibility.Visible : Visibility.Collapsed;
-        ResizeQuickComposer();
-    }
-
-    void QuickCancel_Click(object sender, RoutedEventArgs e)
-    {
-        QuickInput.Clear();
-        CloseQuickComposer();
-        FocusSelf();
-    }
-
-    void QuickAdd_Click(object sender, RoutedEventArgs e) => CommitQuickInput();
-
-    void QuickDate_CalendarOpened(object sender, RoutedEventArgs e) => _quickCalendarOpen = true;
-
-    void QuickDate_CalendarClosed(object sender, RoutedEventArgs e) => _quickCalendarOpen = false;
-
-    void QuickTime_KeyDown(object sender, KeyEventArgs e)
-    {
-        if (e.Key == Key.ImeProcessed) return;
-        if (e.Key == Key.Enter) { e.Handled = true; CommitQuickInput(); }
-        else if (e.Key == Key.Escape) { e.Handled = true; QuickCancel_Click(sender, new RoutedEventArgs()); }
-        else if (e.Key == Key.Tab) { e.Handled = true; QuickAdd.Focus(); }
     }
 
     void QuickInput_KeyDown(object sender, KeyEventArgs e)
@@ -2086,60 +2033,25 @@ public partial class PanelWindow : Window
         else if (e.Key == Key.Escape)
         {
             e.Handled = true;
-            QuickCancel_Click(sender, new RoutedEventArgs());
+            Collapse(CollapseReason.Esc);
         }
         else if (e.Key == Key.Tab)
         {
             e.Handled = true;
-            OpenQuickComposer();
-            QuickDate.Focus();
+            DiaryBox.Focus();
         }
     }
 
     void CommitQuickInput()
     {
         var text = QuickInput.Text;
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            SetQuickError("先写日程标题");
-            QuickInput.Focus();
-            return;
-        }
-        if (QuickDate.SelectedDate is not { } date)
-        {
-            SetQuickError("请选择日期");
-            QuickDate.Focus();
-            return;
-        }
-        if (!TimeOnly.TryParseExact(QuickTime.Text.Trim().Replace('：', ':'), new[] { "H:mm", "HH:mm" },
-                System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var parsedTime))
-        {
-            SetQuickError("时间请填 09:30 格式");
-            QuickTime.Focus();
-            QuickTime.SelectAll();
-            return;
-        }
-        var time = parsedTime.ToTimeSpan();
-        // 原有“14:00 标题”速记仍可用，显式时间优先于下方时间框。
-        if (!QuickParser.TryParse(text, time, out time, out var title))
-        {
-            SetQuickError("标题或时间格式有误");
-            QuickInput.Focus();
-            return;
-        }
+        if (string.IsNullOrWhiteSpace(text)) return;
+        var def = TimeSpan.FromHours(DateTime.Now.Hour);
+        if (!QuickParser.TryParse(text, def, out var time, out var title)) return;
 
         QuickInput.Text = "";
-        var day = DateOnly.FromDateTime(date);
-        var added = _store.Add(day, time, title);
-        if (day != _viewDate)
-        {
-            _viewDate = day;
-            _viewIsToday = day == DateOnly.FromDateTime(DateTime.Now);
-            LoadDiaryForViewDate();
-        }
+        var added = _store.Add(_viewDate, time, title);
         _selectedId = added.Id;
-        QuickDate.SelectedDate = day.ToDateTime(TimeOnly.MinValue);
-        SetQuickError(null);
         Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
         {
             if (_isOpen && _layer == Layer.Today)
