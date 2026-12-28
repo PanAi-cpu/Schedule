@@ -9,7 +9,7 @@ using TodayPanel.Models;
 namespace TodayPanel.Services;
 
 /// <summary>
-/// tasks.json 单文件存储（schema v2）：
+/// tasks.json 单文件存储（schema v3，新增日程时长）：
 /// - 启动读一次，之后只走内存
 /// - 修改后防抖写入；写前先把上一份好文件复制为 .bak，再原地覆盖 + Flush(true)
 /// - 原文件损坏：改名为 tasks.corrupt-时间戳.json，先尝试从 .bak 恢复，失败才空列表启动
@@ -18,7 +18,7 @@ namespace TodayPanel.Services;
 /// </summary>
 public sealed class TaskStore
 {
-    public const int SchemaVersion = 2;
+    public const int SchemaVersion = 3;
     const int SaveDebounceMs = 400;
     const int DiaryDebounceMs = 900;
     const int MaxDiaryLength = 20000;
@@ -62,6 +62,7 @@ public sealed class TaskStore
     bool _dirty;
     bool _readOnly;
     bool _migrationBackupDone = true;
+    int _loadedVersion = SchemaVersion;
     string? _saveError;
 
     /// <summary>启动时若发生损坏/恢复/忽略无效记录，这里给出提示文案；正常为 null</summary>
@@ -180,6 +181,7 @@ public sealed class TaskStore
 
     void ApplyParsed(ParsedFile parsed)
     {
+        _loadedVersion = parsed.Version;
         _tasks = parsed.Tasks;
         _goals = parsed.Goals;
         _diary = parsed.Diary;
@@ -227,6 +229,7 @@ public sealed class TaskStore
             int h = int.Parse(parts[0]), m = int.Parse(parts[1]);
             if (h > 23 || m > 59) throw new InvalidDataException("bad time value");
             t.Time = $"{h:00}:{m:00}";
+            t.DurationMinutes = Math.Clamp(t.DurationMinutes, 1, 1440 - (h * 60 + m));
             t.Title ??= "";
             if (!Enum.IsDefined(t.State)) t.State = TaskState.Todo;
             if (!seen.Add(t.Id)) t.Id = Guid.NewGuid().ToString("N");
@@ -291,12 +294,13 @@ public sealed class TaskStore
 
     // ======================= 任务修改操作（只在 UI 线程调用） =======================
 
-    public TaskItem Add(DateOnly day, TimeSpan time, string title)
+    public TaskItem Add(DateOnly day, TimeSpan time, string title, int durationMinutes = 30)
     {
         var t = new TaskItem
         {
             Date = day.ToString("yyyy-MM-dd"),
             Time = $"{(int)time.TotalHours:00}:{time.Minutes:00}",
+            DurationMinutes = Math.Clamp(durationMinutes, 1, 1440 - (int)time.TotalMinutes),
             Title = OneLine(title, 500),
             State = TaskState.Todo,
             CreatedAt = DateTime.Now,
@@ -335,8 +339,18 @@ public sealed class TaskStore
     public void Update(TaskItem t, TimeSpan time, string title)
     {
         t.Time = $"{(int)time.TotalHours:00}:{time.Minutes:00}";
+        t.DurationMinutes = Math.Clamp(t.DurationMinutes, 1, 1440 - t.MinuteOfDay);
         t.Title = OneLine(title, 500);
         Touch();
+    }
+
+    public void UpdateRange(TaskItem task, int start, int end, string title)
+    {
+        if (_readOnly) return;
+        start = Math.Clamp(start, 0, 1439);
+        end = Math.Clamp(end, start + 1, 1440);
+        task.DurationMinutes = end - start;
+        Update(task, TimeSpan.FromMinutes(start), title);
     }
 
     public void Remove(TaskItem t)
@@ -502,12 +516,12 @@ public sealed class TaskStore
             var json = JsonSerializer.Serialize(model, JsonOpts);
             var bytes = Encoding.UTF8.GetBytes(json);
 
-            // 首次从 v1 升级写入前，额外保留一份原始 v1 文件（.bak 会被后续写入覆盖）
+            // 升级前按源版本保留原文件，避免下一次保存覆盖迁移前的 .bak。
             if (!_migrationBackupDone && File.Exists(_path))
             {
                 try
                 {
-                    var v1bak = _path + ".v1.bak";
+                    var v1bak = _path + $".v{_loadedVersion}.bak";
                     if (!File.Exists(v1bak)) File.Copy(_path, v1bak);
                 }
                 catch (Exception ex)

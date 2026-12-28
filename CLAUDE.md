@@ -28,9 +28,9 @@
    - `TaskStore.SaveNow` 的写法不要动：先 `File.Copy` 出 `.bak` → 原地 `FileMode.Create` 覆盖 + `Flush(true)` + 重试。
      **不要改回 `File.Replace` / 移动覆盖**（本机 `AppData\Local` 开了 EFS 加密，`ReplaceFile` 必报
      `0x80070497`）。`.bak` 复制失败不阻断主写入；主写入重试耗尽要在界面可见提示（`SaveError`）并自动重试。
-   - 当前 schema 为 **v2**（`version: 2`：tasks 带 `order`、`monthGoals`、`diary`）。任何 schema 变更：`FileModel.Version`
+   - 当前 schema 为 **v3**（`version: 3`：tasks 增加 `durationMinutes`，旧数据默认 30 分钟且不超过当天末尾；保留 `order`、`monthGoals`、`diary`）。任何 schema 变更：`FileModel.Version`
      升版本号，**兼容读取旧文件**（缺字段→默认值），`ReadFile` 不能把旧文件误判为损坏（tasks 严格校验保持；
-     新增可选集合宽容：单条坏只丢该条并计入 `LoadNotice`）；首次 v1→v2 写入前保留 `tasks.json.v1.bak`；
+     新增可选集合宽容：单条坏只丢该条并计入 `LoadNotice`）；升级前按来源保留 `tasks.json.v1.bak` 或 `tasks.json.v2.bak`；
      读到 `version > SchemaVersion` 进入只读保护（不覆盖、不改名）；损坏恢复顺序保持：改名 `tasks.corrupt-<时间戳>.json`
      → 试 `.bak` → 空列表+提示。
    - 已拍板的产品决策不要悄悄改：任务永远属于创建那天（不滚动）；同一时刻仅一个"进行中"；删除=选中按 `Delete`

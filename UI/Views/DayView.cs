@@ -1,31 +1,42 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Threading;
 using TodayPanel.Models;
 using TodayPanel.Services;
 
 namespace TodayPanel.UI.Views;
 
-/// <summary>单日时间轴。卡片表示开始时间，不暗示任务持续时长。</summary>
 public sealed class DayView : Grid
 {
-    const double Scale = .5, Gutter = 54, CardH = 26;
-    readonly Canvas _timeline = new() { Height = 744, Background = Brushes.Transparent };
+    const double Gutter = 54;
+    double _scale = 1;
+    readonly Canvas _timeline = new() { Background = Brushes.Transparent };
     readonly ScrollViewer _scroll;
     readonly Border _editor;
-    readonly TextBox _title;
-    readonly TextBlock _time, _hint;
+    readonly TextBox _title, _startInput, _endInput;
+    readonly TextBlock _hint, _editorHeading, _error;
     readonly TaskStore _store;
+    readonly Button _scaleButton;
+    readonly DispatcherTimer _edgeTimer;
+    readonly Dictionary<string, Border> _cards = new();
+    readonly Border _now = new() { Height = 1, IsHitTestVisible = false };
     DateOnly _date;
     bool _loaded;
-    TaskItem? _editing;
-    int _minute;
-    Border? _drag;
-    Point _start;
-    double _oldTop;
+    TaskItem? _selected, _editing, _gestureTask;
+    enum Gesture { None, Create, Move, Resize }
+    Gesture _gesture;
+    Point _origin;
     bool _moved;
-    public bool IsDragging => _drag != null;
+    int _originalStart, _originalEnd, _previewStart, _previewEnd;
+    Border? _ghost;
+    TextBlock? _ghostText;
+    string? _settleId;
+    double _settleOffset;
+    public bool IsDragging => _gesture != Gesture.None;
     public bool IsEditing => _editor.Visibility == Visibility.Visible;
     public event Action? LeaveRequested;
 
@@ -34,183 +45,310 @@ public sealed class DayView : Grid
         _store = store;
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         RowDefinitions.Add(new RowDefinition());
-        RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var toolbar = new DockPanel { Margin = new Thickness(0, 6, 0, 12) };
-        var add = MakeButton("新建日程", () => OpenEditor(null, Math.Min(1425, (DateTime.Now.Hour * 60 + DateTime.Now.Minute) / 15 * 15)));
-        DockPanel.SetDock(add, Dock.Right);
-        toolbar.Children.Add(add);
-        _hint = new TextBlock { Text = "点击空白处添加 · 拖动卡片改时间", VerticalAlignment = VerticalAlignment.Center, FontSize = 12 }
-            .SR(TextBlock.ForegroundProperty, "Brush.TextSecondary");
-        toolbar.Children.Add(_hint);
-        Children.Add(toolbar);
+        var actions = new StackPanel { Orientation = Orientation.Horizontal };
+        _scaleButton = Button("紧凑视图", ToggleScale);
+        actions.Children.Add(_scaleButton);
+        actions.Children.Add(Button("新建日程", () => OpenEditor(null, 9 * 60, 10 * 60)));
+        DockPanel.SetDock(actions, Dock.Right); toolbar.Children.Add(actions);
+        _hint = Label("拖选空白新建 · 拖动改期 · 底边调整时长", "Brush.TextSecondary", 11);
+        _hint.VerticalAlignment = VerticalAlignment.Center;
+        toolbar.Children.Add(_hint); Children.Add(toolbar);
         _scroll = new ScrollViewer { Content = _timeline, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-        SetRow(_scroll, 1);
-        Children.Add(_scroll);
+        SetRow(_scroll, 1); Children.Add(_scroll);
+        _now.SR(Border.BackgroundProperty, "Brush.Accent");
+
         var form = new StackPanel();
-        var tools = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        actions.Children.Add(MakeButton("保存", Save));
-        actions.Children.Add(MakeButton("取消", CancelEditor));
-        DockPanel.SetDock(actions, Dock.Right);
-        tools.Children.Add(actions);
-        _time = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontSize = 13, FontWeight = FontWeights.SemiBold }
-            .SR(TextBlock.ForegroundProperty, "Brush.Accent");
-        tools.Children.Add(_time);
-        form.Children.Add(tools);
-        _title = new TextBox { FontSize = 14, Padding = new Thickness(10, 8, 10, 8), BorderThickness = new Thickness(1), MaxLength = 500 }
-            .SR(TextBox.BackgroundProperty, "Brush.Surface").SR(TextBox.ForegroundProperty, "Brush.Text")
-            .SR(TextBox.BorderBrushProperty, "Brush.Divider").SR(TextBox.CaretBrushProperty, "Brush.Accent")
-            .SR(TextBox.SelectionBrushProperty, "Brush.Accent");
-        _title.KeyDown += (_, e) => HandleKey(e);
-        form.Children.Add(_title);
-        form.Children.Add(new TextBlock { Text = "输入标题，Enter 保存 · Alt + ↑ / ↓ 微调 15 分钟", Margin = new Thickness(0, 6, 0, 0), FontSize = 11 }
-            .SR(TextBlock.ForegroundProperty, "Brush.TextSecondary"));
-        _editor = new Border { Child = form, Padding = new Thickness(12), Margin = new Thickness(0, 10, 0, 0), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Visibility = Visibility.Collapsed }
+        _editorHeading = Label("新建日程", "Brush.Text", 14);
+        _editorHeading.FontWeight = FontWeights.SemiBold;
+        form.Children.Add(_editorHeading);
+        _title = Input(); _title.Margin = new Thickness(0, 12, 0, 10); _title.MaxLength = 500;
+        _title.ToolTip = "日程标题"; form.Children.Add(_title);
+        var times = new Grid();
+        times.ColumnDefinitions.Add(new ColumnDefinition()); times.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) }); times.ColumnDefinitions.Add(new ColumnDefinition());
+        _startInput = Input(); _endInput = Input();
+        var left = new StackPanel(); left.Children.Add(Label("开始", "Brush.TextSecondary", 11)); left.Children.Add(_startInput);
+        var right = new StackPanel(); right.Children.Add(Label("结束", "Brush.TextSecondary", 11)); right.Children.Add(_endInput);
+        Grid.SetColumn(right, 2); times.Children.Add(left); times.Children.Add(right); form.Children.Add(times);
+        _error = Label("", "Brush.Accent", 11); _error.Margin = new Thickness(0, 6, 0, 6); form.Children.Add(_error);
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        buttons.Children.Add(Button("取消", CancelEditor)); buttons.Children.Add(Button("保存", Save)); form.Children.Add(buttons);
+        _editor = new Border { Child = form, Width = 320, Padding = new Thickness(16), Margin = new Thickness(8, 8, 20, 12), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Visibility = Visibility.Collapsed, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom }
             .SR(Border.BackgroundProperty, "Brush.Surface").SR(Border.BorderBrushProperty, "Brush.Divider");
-        SetRow(_editor, 2);
-        Children.Add(_editor);
+        SetRow(_editor, 1); SetZIndex(_editor, 20); Children.Add(_editor);
+        foreach (var box in new[] { _title, _startInput, _endInput }) box.KeyDown += (_, e) => HandleKey(e);
+
+        _edgeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(30) };
+        _edgeTimer.Tick += (_, _) =>
+        {
+            if (!IsDragging || !_moved) { _edgeTimer.Stop(); return; }
+            var p = Mouse.GetPosition(_scroll);
+            double delta = p.Y < 32 ? -8 : p.Y > _scroll.ActualHeight - 32 ? 8 : 0;
+            if (delta != 0) { _scroll.ScrollToVerticalOffset(_scroll.VerticalOffset + delta); UpdateGesture(Mouse.GetPosition(_timeline)); }
+        };
         _timeline.MouseLeftButtonDown += (_, e) =>
         {
-            var p = e.GetPosition(_timeline);
-            if (p.X < Gutter) return;
-            e.Handled = true;
-            OpenEditor(null, Snap(p.Y / Scale));
+            if (e.GetPosition(_timeline).X < Gutter || _store.IsReadOnly) return;
+            e.Handled = true; BeginGesture(Gesture.Create, null, e.GetPosition(_timeline));
         };
-        _timeline.SizeChanged += (_, _) => { if (!IsDragging && _loaded) Render(); };
+        _timeline.MouseMove += (_, e) => { if (IsDragging) UpdateGesture(e.GetPosition(_timeline)); };
+        _timeline.MouseLeftButtonUp += (_, e) => { if (IsDragging) { e.Handled = true; FinishGesture(); } };
+        _timeline.LostMouseCapture += (_, _) => { if (IsDragging) AbortGesture(); };
+        _timeline.SizeChanged += (_, _) => { if (_loaded && !IsDragging) Render(); };
     }
 
-    static Button MakeButton(string label, Action action)
+    static TextBlock Label(string text, string brush, double size) => new TextBlock { Text = text, FontSize = size, TextTrimming = TextTrimming.CharacterEllipsis }.SR(TextBlock.ForegroundProperty, brush);
+    static TextBox Input() => new TextBox { Padding = new Thickness(8, 7, 8, 7), FontSize = 13, BorderThickness = new Thickness(1) }
+        .SR(TextBox.BackgroundProperty, "Brush.Surface").SR(TextBox.ForegroundProperty, "Brush.Text")
+        .SR(TextBox.BorderBrushProperty, "Brush.Divider").SR(TextBox.CaretBrushProperty, "Brush.Accent").SR(TextBox.SelectionBrushProperty, "Brush.Accent");
+
+    static Button Button(string text, Action action)
     {
-        var button = new Button { Content = label, Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(4, 0, 0, 0), FontSize = 12, Cursor = Cursors.Hand }
-            .SR(Button.BackgroundProperty, "Brush.AccentSoft").SR(Button.ForegroundProperty, "Brush.Text");
-        var border = new FrameworkElementFactory(typeof(Border));
-        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(5));
-        border.SetBinding(Border.BackgroundProperty, new System.Windows.Data.Binding("Background") { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent) });
-        border.SetBinding(Border.PaddingProperty, new System.Windows.Data.Binding("Padding") { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent) });
-        var content = new FrameworkElementFactory(typeof(ContentPresenter));
-        border.AppendChild(content);
-        button.Template = new ControlTemplate(typeof(Button)) { VisualTree = border };
-        button.Click += (_, _) => action();
-        return button;
+        var b = new Button { Content = text, Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(4, 0, 0, 0), FontSize = 12, Cursor = Cursors.Hand }
+            .SR(Control.BackgroundProperty, "Brush.AccentSoft").SR(Control.ForegroundProperty, "Brush.Text");
+        var border = new FrameworkElementFactory(typeof(Border)); border.SetValue(Border.CornerRadiusProperty, new CornerRadius(5));
+        foreach (var pair in new[] { (Border.BackgroundProperty, "Background"), (Border.PaddingProperty, "Padding") })
+            border.SetBinding(pair.Item1, new System.Windows.Data.Binding(pair.Item2) { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent) });
+        border.AppendChild(new FrameworkElementFactory(typeof(ContentPresenter)));
+        b.Template = new ControlTemplate(typeof(Button)) { VisualTree = border };
+        b.MouseEnter += (_, _) => b.Opacity = .8; b.MouseLeave += (_, _) => b.Opacity = 1;
+        b.Click += (_, _) => action(); return b;
     }
 
+    static string Clock(int minute) => $"{minute / 60:00}:{minute % 60:00}";
+    static int Snap(double minute) => Math.Clamp((int)Math.Round(minute / 15) * 15, 0, 1440);
+    double ContentWidth => Math.Max(300, _scroll.ActualWidth - 12);
     public void SetDay(DateOnly date)
     {
         bool changed = !_loaded || date != _date;
-        if (changed) CancelEditor();
-        _date = date;
-        _loaded = true;
-        Render();
-        if (changed) Dispatcher.BeginInvoke(new Action(() => _scroll.ScrollToVerticalOffset(6 * 60 * Scale)));
+        if (changed) { CancelEditor(); _selected = null; }
+        _date = date; _loaded = true;
+        if (!IsDragging) Render();
+        if (changed) Dispatcher.BeginInvoke(new Action(() => { if (_loaded) _scroll.ScrollToVerticalOffset(6 * 60 * _scale); }));
+    }
+    void ToggleScale()
+    {
+        if (IsDragging) return;
+        double minute = _scroll.VerticalOffset / _scale;
+        _scale = _scale == 1 ? .5 : 1;
+        _scaleButton.Content = _scale == 1 ? "紧凑视图" : "舒展视图";
+        Render(); _scroll.ScrollToVerticalOffset(minute * _scale);
     }
 
     void Render()
     {
-        _timeline.Children.Clear();
-        double width = Math.Max(300, _scroll.ActualWidth - 12);
-        for (int hour = 0; hour < 24; hour++)
+        StopAnimations(); _cards.Clear(); _timeline.Children.Clear(); _timeline.Height = 1440 * _scale;
+        double width = ContentWidth;
+        for (int m = 0; m < 1440; m += 30)
         {
-            var label = new TextBlock { Text = $"{hour:00}:00", FontSize = 11, Width = 44 }
-                .SR(TextBlock.ForegroundProperty, "Brush.TextTertiary");
-            Canvas.SetTop(label, hour * 60 * Scale);
-            _timeline.Children.Add(label);
-            var line = new Border { Height = 1, Width = width - Gutter, IsHitTestVisible = false }.SR(Border.BackgroundProperty, "Brush.DividerFaint");
-            Canvas.SetLeft(line, Gutter); Canvas.SetTop(line, hour * 60 * Scale);
-            _timeline.Children.Add(line);
-        }
-        var tasks = _store.ForDate(_date).OrderBy(t => t.MinuteOfDay).ToList();
-        var ends = new List<double>();
-        var placed = new List<(TaskItem task, int lane)>();
-        foreach (var task in tasks)
-        {
-            double y = task.MinuteOfDay * Scale;
-            int lane = ends.FindIndex(end => end <= y);
-            if (lane < 0) { lane = ends.Count; ends.Add(0); }
-            ends[lane] = y + CardH + 3;
-            placed.Add((task, lane));
-        }
-        double laneW = (width - Gutter - 6) / Math.Max(1, ends.Count);
-        foreach (var (task, lane) in placed)
-        {
-            var text = new TextBlock { Text = $"{task.Time}   {task.Title}", FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center }
-                .SR(TextBlock.ForegroundProperty, task.State == TaskState.Done ? "Brush.Done" : "Brush.Text");
-            if (task.State == TaskState.Done) text.TextDecorations = TextDecorations.Strikethrough;
-            var bar = new Border { Child = text, Height = CardH, Width = Math.Max(1, laneW - 4), Padding = new Thickness(8, 0, 8, 0), CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(3, 0, 0, 0), Cursor = Cursors.Hand, ToolTip = $"{task.Time} {task.Title}" }
-                .SR(Border.BackgroundProperty, "Brush.AccentSoft").SR(Border.BorderBrushProperty, "Brush.Accent");
-            Canvas.SetLeft(bar, Gutter + lane * laneW); Canvas.SetTop(bar, task.MinuteOfDay * Scale);
-            _timeline.Children.Add(bar);
-            bar.MouseLeftButtonDown += (_, e) => { e.Handled = true; CancelEditor(); _drag = bar; _start = e.GetPosition(_timeline); _oldTop = Canvas.GetTop(bar); _moved = false; bar.CaptureMouse(); };
-            bar.MouseMove += (_, e) =>
+            if (m % 60 == 0)
             {
-                if (_drag != bar) return;
-                double delta = e.GetPosition(_timeline).Y - _start.Y;
-                if (!_moved && Math.Abs(delta) < 6) return;
-                _moved = true;
-                int minute = Snap((_oldTop + delta) / Scale);
-                Canvas.SetTop(bar, minute * Scale);
-                text.Text = $"{minute / 60:00}:{minute % 60:00}   {task.Title}";
-                Canvas.SetZIndex(bar, 10);
-            };
-            bar.MouseLeftButtonUp += (_, e) =>
-            {
-                if (_drag != bar) return;
-                e.Handled = true;
-                int minute = Snap(Canvas.GetTop(bar) / Scale);
-                bool moved = _moved;
-                _drag = null; bar.ReleaseMouseCapture();
-                if (moved) { _store.Update(task, TimeSpan.FromMinutes(minute), task.Title); Render(); }
-                else OpenEditor(task, task.MinuteOfDay);
-            };
-            bar.LostMouseCapture += (_, _) => { if (_drag == bar) CancelDrag(); };
+                var label = Label(Clock(m), "Brush.TextTertiary", 11); Canvas.SetTop(label, m * _scale + 2); _timeline.Children.Add(label);
+            }
+            var line = new Border { Height = 1, Width = width - Gutter, IsHitTestVisible = false }.SR(Border.BackgroundProperty, m % 60 == 0 ? "Brush.Divider" : "Brush.DividerFaint");
+            Canvas.SetLeft(line, Gutter); Canvas.SetTop(line, m * _scale); _timeline.Children.Add(line);
         }
-        if (_date == DateOnly.FromDateTime(DateTime.Now))
+        var tasks = _store.ForDate(_date).OrderBy(t => t.MinuteOfDay).ThenBy(t => t.CreatedAt).ToList();
+        // 每个相交区间组独立分道，避免上午的冲突压窄整天卡片。
+        int index = 0;
+        while (index < tasks.Count)
         {
-            var now = new Border { Height = 1, Width = width - Gutter, IsHitTestVisible = false }.SR(Border.BackgroundProperty, "Brush.Accent");
-            Canvas.SetLeft(now, Gutter); Canvas.SetTop(now, DateTime.Now.TimeOfDay.TotalMinutes * Scale);
-            _timeline.Children.Add(now);
+            var group = new List<TaskItem> { tasks[index++] };
+            int end = group[0].EndMinute;
+            while (index < tasks.Count && tasks[index].MinuteOfDay < end)
+            {
+                end = Math.Max(end, tasks[index].EndMinute); group.Add(tasks[index++]);
+            }
+            var laneEnds = new List<int>(); var placed = new List<(TaskItem task, int lane)>();
+            foreach (var task in group)
+            {
+                int lane = laneEnds.FindIndex(v => v <= task.MinuteOfDay);
+                if (lane < 0) { lane = laneEnds.Count; laneEnds.Add(0); }
+                laneEnds[lane] = task.EndMinute; placed.Add((task, lane));
+            }
+            double laneWidth = (width - Gutter - 4) / laneEnds.Count;
+            foreach (var (task, lane) in placed) DrawCard(task, Gutter + lane * laneWidth, laneWidth - 4);
         }
-        _hint.Text = $"{tasks.Count} 项日程 · 点击空白处添加，拖动改时间";
+        _timeline.Children.Add(_now); UpdateNow();
+        _hint.Text = _store.IsReadOnly ? "数据来自新版本，当前只读" : $"{tasks.Count} 项 · 拖选新建，拖动改期，底边改时长";
     }
 
-    static int Snap(double minute) => Math.Clamp((int)Math.Round(minute / 15) * 15, 0, 1425);
-    void OpenEditor(TaskItem? task, int minute)
+    void DrawCard(TaskItem task, double left, double width)
     {
-        _editing = task; _minute = minute;
-        _time.Text = $"{_date.Month}月{_date.Day}日  {minute / 60:00}:{minute % 60:00} · {(task == null ? "新日程" : "编辑日程")}";
-        _title.Text = task?.Title ?? "";
+        double height = Math.Max(12, task.DurationMinutes * _scale - 2);
+        var stack = new StackPanel { VerticalAlignment = height >= 40 ? VerticalAlignment.Top : VerticalAlignment.Center, Margin = height >= 40 ? new Thickness(0, 6, 0, 0) : new Thickness(0) };
+        var title = Label(task.Title, task.State == TaskState.Done ? "Brush.Done" : "Brush.Text", 12);
+        title.FontWeight = FontWeights.Medium;
+        if (task.State == TaskState.Done) title.TextDecorations = TextDecorations.Strikethrough;
+        stack.Children.Add(title);
+        if (height >= 40) stack.Children.Add(Label($"{Clock(task.MinuteOfDay)} – {Clock(task.EndMinute)}", "Brush.TextSecondary", 10.5));
+        var body = new Grid(); body.Children.Add(stack);
+        var grip = new Border { Height = 6, Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Bottom, Cursor = Cursors.SizeNS, ToolTip = "拖动调整结束时间" };
+        body.Children.Add(grip);
+        var card = new Border { Child = body, Height = height, Width = Math.Max(1, width), Padding = new Thickness(7, 0, 7, 0), CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(3, 0, 0, 0), Cursor = Cursors.Hand, ClipToBounds = true, ToolTip = $"{Clock(task.MinuteOfDay)} – {Clock(task.EndMinute)}  {task.Title}" }
+            .SR(Border.BackgroundProperty, task.State == TaskState.Done ? "Brush.BarDoneBg" : "Brush.AccentSoft").SR(Border.BorderBrushProperty, "Brush.Accent");
+        Canvas.SetLeft(card, left); Canvas.SetTop(card, task.MinuteOfDay * _scale); _timeline.Children.Add(card); _cards[task.Id] = card;
+        if (_selected?.Id == task.Id) card.BorderThickness = new Thickness(2);
+        card.MouseEnter += (_, _) => { if (!IsDragging) card.SR(Border.BackgroundProperty, "Brush.Selected"); };
+        card.MouseLeave += (_, _) => card.SR(Border.BackgroundProperty, task.State == TaskState.Done ? "Brush.BarDoneBg" : "Brush.AccentSoft");
+        grip.MouseLeftButtonDown += (_, e) => { e.Handled = true; if (!_store.IsReadOnly) BeginGesture(Gesture.Resize, task, e.GetPosition(_timeline)); };
+        card.MouseLeftButtonDown += (_, e) =>
+        {
+            e.Handled = true;
+            if (_store.IsReadOnly) return;
+            if (e.ClickCount == 2) { AbortGesture(); OpenEditor(task, task.MinuteOfDay, task.EndMinute); }
+            else BeginGesture(Gesture.Move, task, e.GetPosition(_timeline));
+        };
+        if (_settleId == task.Id)
+        {
+            _settleId = null;
+            var transform = new TranslateTransform(); card.RenderTransform = transform;
+            if (SystemParameters.ClientAreaAnimation)
+                transform.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(_settleOffset, 0, TimeSpan.FromMilliseconds(140)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, FillBehavior = FillBehavior.Stop });
+        }
+    }
+
+    void BeginGesture(Gesture gesture, TaskItem? task, Point position)
+    {
+        CancelEditor(); _selected = task;
+        _gesture = gesture; _gestureTask = task; _origin = position; _moved = false;
+        _originalStart = task?.MinuteOfDay ?? Math.Min(1425, Snap(position.Y / _scale));
+        _originalEnd = task?.EndMinute ?? Math.Min(1440, _originalStart + 30);
+        _previewStart = _originalStart; _previewEnd = _originalEnd;
+        _timeline.CaptureMouse();
+    }
+    void UpdateGesture(Point point)
+    {
+        if (!IsDragging) return;
+        if (!_moved && Math.Abs(point.Y - _origin.Y) < 6) return;
+        _moved = true;
+        if (_gesture == Gesture.Move)
+        {
+            int duration = _originalEnd - _originalStart;
+            _previewStart = Math.Clamp(Snap(_originalStart + (point.Y - _origin.Y) / _scale), 0, 1440 - duration);
+            _previewEnd = _previewStart + duration;
+        }
+        else if (_gesture == Gesture.Resize)
+        {
+            _previewEnd = Math.Clamp(Snap(_originalEnd + (point.Y - _origin.Y) / _scale), Math.Min(1440, _originalStart + 15), 1440);
+        }
+        else
+        {
+            int end = Snap(point.Y / _scale);
+            _previewStart = Math.Min(_originalStart, Math.Min(end, 1425));
+            _previewEnd = end < _originalStart ? _originalStart : Math.Max(_originalStart + 15, end);
+        }
+        if (_ghost == null)
+        {
+            _ghostText = Label("", "Brush.Text", 12);
+            _ghost = new Border { Child = _ghostText, Padding = new Thickness(8, 1, 8, 1), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4), IsHitTestVisible = false }
+                .SR(Border.BackgroundProperty, "Brush.Surface").SR(Border.BorderBrushProperty, "Brush.Accent");
+            Canvas.SetZIndex(_ghost, 10); _timeline.Children.Add(_ghost);
+            if (_gestureTask != null && _cards.TryGetValue(_gestureTask.Id, out var old)) old.Opacity = .35;
+        }
+        Canvas.SetLeft(_ghost, Gutter); Canvas.SetTop(_ghost, _previewStart * _scale);
+        _ghost.Width = ContentWidth - Gutter - 4; _ghost.Height = Math.Max(14, (_previewEnd - _previewStart) * _scale - 2);
+        _ghostText!.Text = $"{Clock(_previewStart)} – {Clock(_previewEnd)}   {_gestureTask?.Title ?? "新日程"}";
+        _hint.Text = $"{Clock(_previewStart)} – {Clock(_previewEnd)} · {_previewEnd - _previewStart} 分钟 · Esc 取消";
+        if (!_edgeTimer.IsEnabled) _edgeTimer.Start();
+    }
+    void FinishGesture()
+    {
+        var kind = _gesture; var task = _gestureTask; bool moved = _moved;
+        int start = _previewStart, end = _previewEnd;
+        double offset = _ghost == null ? 0 : Mouse.GetPosition(_timeline).Y - _origin.Y - (start - _originalStart) * _scale;
+        StopGesture();
+        if (kind == Gesture.Create) OpenEditor(null, start, end);
+        else if (task != null && moved)
+        {
+            _settleId = task.Id; _settleOffset = Math.Clamp(offset, -15, 15);
+            _store.UpdateRange(task, start, end, task.Title);
+        }
+        else if (task != null)
+        {
+            _selected = task; Render();
+            _hint.Text = $"{Clock(task.MinuteOfDay)} – {Clock(task.EndMinute)} · 双击或 Enter 编辑";
+            LeaveRequested?.Invoke();
+        }
+    }
+    void StopGesture()
+    {
+        _gesture = Gesture.None; _edgeTimer.Stop(); _gestureTask = null;
+        if (_timeline.IsMouseCaptured) _timeline.ReleaseMouseCapture();
+        if (_ghost != null) _timeline.Children.Remove(_ghost);
+        _ghost = null; _ghostText = null;
+        foreach (var card in _cards.Values) card.Opacity = 1;
+    }
+    void AbortGesture() { bool active = IsDragging; StopGesture(); if (active && _loaded) Render(); }
+
+    void OpenEditor(TaskItem? task, int start, int end)
+    {
+        if (_store.IsReadOnly) return;
+        _editing = task; _selected = task;
+        _editorHeading.Text = $"{_date.Month}月{_date.Day}日 · {(task == null ? "新建日程" : "编辑日程")}";
+        _title.Text = task?.Title ?? ""; _startInput.Text = Clock(start); _endInput.Text = Clock(end); _error.Text = "";
         _editor.Visibility = Visibility.Visible;
+        if (SystemParameters.ClientAreaAnimation)
+            _editor.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(120)) { FillBehavior = FillBehavior.Stop });
         _title.Focus(); _title.SelectAll();
     }
-
+    static bool ParseTime(string value, bool allowMidnight, out int minute)
+    {
+        value = value.Trim().Replace('：', ':'); minute = 0;
+        if (allowMidnight && value == "24:00") { minute = 1440; return true; }
+        if (!TimeOnly.TryParseExact(value, new[] { "H:mm", "HH:mm" }, CultureInfo.InvariantCulture, DateTimeStyles.None, out var t)) return false;
+        minute = t.Hour * 60 + t.Minute; return true;
+    }
     void Save()
     {
-        string title = _title.Text.Trim();
-        if (title.Length == 0) { _time.Text = "请先输入日程标题"; _title.Focus(); return; }
-        if (_editing == null) _store.Add(_date, TimeSpan.FromMinutes(_minute), title);
-        else _store.Update(_editing, TimeSpan.FromMinutes(_minute), title);
-        CancelEditor(); Render();
+        if (string.IsNullOrWhiteSpace(_title.Text)) { _error.Text = "请输入标题"; _title.Focus(); return; }
+        if (!ParseTime(_startInput.Text, false, out int start) || !ParseTime(_endInput.Text, true, out int end) || end <= start)
+        { _error.Text = "填写 HH:mm；结束时间应晚于开始，最晚 24:00"; return; }
+        var task = _editing; string title = _title.Text.Trim();
+        CancelEditor();
+        if (task == null) _selected = _store.Add(_date, TimeSpan.FromMinutes(start), title, end - start);
+        else { _selected = task; _store.UpdateRange(task, start, end, title); }
+        Render();
     }
-    public void CancelEditor() { CancelDrag(); _editor.Visibility = Visibility.Collapsed; _editing = null; LeaveRequested?.Invoke(); }
-    void CancelDrag()
+    public void CancelEditor()
     {
-        var drag = _drag; _drag = null;
-        if (drag != null) { Canvas.SetTop(drag, _oldTop); drag.ReleaseMouseCapture(); if (_loaded) Render(); }
+        AbortGesture(); _editor.BeginAnimation(OpacityProperty, null); _editor.Visibility = Visibility.Collapsed; _editing = null;
+        LeaveRequested?.Invoke();
     }
     public bool HandleKey(KeyEventArgs e)
     {
         if (e.Key == Key.ImeProcessed) return false;
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
-        if (key == Key.Escape && (IsDragging || IsEditing)) { if (IsDragging) CancelDrag(); else CancelEditor(); e.Handled = true; return true; }
-        if (IsEditing && Keyboard.Modifiers == ModifierKeys.Alt && key is Key.Up or Key.Down)
+        if (key == Key.Escape && (IsDragging || IsEditing || _selected != null))
         {
-            _minute = Math.Clamp(_minute + (key == Key.Up ? -15 : 15), 0, 1439);
-            _time.Text = $"{_date.Month}月{_date.Day}日  {_minute / 60:00}:{_minute % 60:00}";
+            if (IsDragging) AbortGesture(); else if (IsEditing) CancelEditor(); else { _selected = null; Render(); }
             e.Handled = true; return true;
         }
-        if (IsEditing && key == Key.Enter) { Save(); e.Handled = true; return true; }
-        if (key == Key.N && Keyboard.Modifiers == ModifierKeys.Control) { OpenEditor(null, 9 * 60); e.Handled = true; return true; }
+        if (IsEditing)
+        {
+            if (e.OriginalSource is Button) return false;
+            if (key == Key.Enter) { Save(); e.Handled = true; return true; }
+            return false;
+        }
+        if (key == Key.Enter && _selected != null) { OpenEditor(_selected, _selected.MinuteOfDay, _selected.EndMinute); e.Handled = true; return true; }
+        if (key == Key.N && Keyboard.Modifiers == ModifierKeys.Control) { OpenEditor(null, 9 * 60, 10 * 60); e.Handled = true; return true; }
+        if (_selected != null && Keyboard.Modifiers == ModifierKeys.Alt && key is Key.Up or Key.Down)
+        {
+            int start = Math.Clamp(_selected.MinuteOfDay + (key == Key.Up ? -15 : 15), 0, 1440 - _selected.DurationMinutes);
+            _store.UpdateRange(_selected, start, start + _selected.DurationMinutes, _selected.Title); e.Handled = true; return true;
+        }
         return false;
     }
-    public void ClearContent() { CancelEditor(); _timeline.Children.Clear(); _loaded = false; }
-    public void UpdateNow() { if (_loaded && !IsDragging) Render(); }
+    void StopAnimations()
+    {
+        foreach (var card in _cards.Values)
+            if (card.RenderTransform is TranslateTransform transform) transform.BeginAnimation(TranslateTransform.YProperty, null);
+    }
+    public void ClearContent() { CancelEditor(); StopAnimations(); _timeline.Children.Clear(); _cards.Clear(); _loaded = false; _selected = null; }
+    public void UpdateNow()
+    {
+        if (!_loaded) return;
+        _now.Visibility = _date == DateOnly.FromDateTime(DateTime.Now) ? Visibility.Visible : Visibility.Collapsed;
+        _now.Width = ContentWidth - Gutter; Canvas.SetLeft(_now, Gutter); Canvas.SetTop(_now, DateTime.Now.TimeOfDay.TotalMinutes * _scale);
+    }
 }

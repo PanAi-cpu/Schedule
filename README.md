@@ -1,5 +1,7 @@
 # 今日日程（TodayPanel）
 
+试用 1.2.0-preview.3 时，先从托盘退出已运行的版本，再双击预览包内的 `Try-Preview.cmd`。试用数据单独保存在 `%LOCALAPPDATA%\TodayPanel\Preview3`。直接运行 `TodayPanel.exe` 会使用正式数据，首次保存会升级到 v3，旧版本无法编辑升级后的文件。重建预览包时将 `tools/Try-Preview.cmd` 复制到发布目录中，与程序放在同一级。
+
 一个零视觉常驻、停留唤起、失焦即收的今日日程下拉面板（Windows 11，单进程，本地存储，不联网）。
 
 ## 交互速查
@@ -53,7 +55,15 @@
 
 ### 详细层（同窗口内，宽度 720）
 
-1.2 preview.2 默认打开**单日时间轴**，也可从今日层底部“时间轴”进入。点击空白时间位置输入标题，Enter 保存；点击卡片编辑，拖动卡片按 15 分钟调整开始时间，Esc 取消拖动。编辑时 Alt+↑/↓ 微调 15 分钟，Ctrl+N 新建，顶部箭头 / PageUp、PageDown 翻天。卡片表示开始时间，不代表持续时长。按钮和输入区跟随系统主题，不使用 emoji 图标。已撤回 preview.1 的日期表单，今日层恢复紧凑速记。
+1.2 preview.3 默认打开**单日时间轴**，也可从今日层底部“时间轴”进入。交互参考 [Outlook 日历创建日程](https://support.microsoft.com/en-us/outlook/create-modify-or-delete-a-meeting-request-or-appointment-in-outlook-com) 和 [日历时间刻度](https://support.microsoft.com/en-us/outlook/calendar/change-the-calendar-time-scale-in-outlook)。
+
+- 空白处点击新建 30 分钟日程，或拖出一个时间段再输入标题；卡片高度表示真实时长。
+- 单击卡片选中，双击或 Enter 打开浮动编辑框；开始、结束时间可直接输入，结束最晚 24:00，暂不支持跨天。
+- 拖动卡片保留时长；拖底边调整结束时间。超过 6 DIP 后开始，按 15 分钟吸附，显示原位置淡影和目标时间；边缘可自动滚动，松手保存，Esc / 丢失捕获取消。
+- 重叠日程仅在相交区间内并排，其余卡片使用全宽。“紧凑视图”将每小时的高度减半，点“舒展视图”可恢复。
+- Ctrl+N 新建；选中卡片 Alt+↑/↓ 平移 15 分钟；编辑框 Enter 保存、Esc 取消、Tab 切字段；中文输入法组合按键交给输入法。
+- 落位 140ms、编辑框淡入 120ms，遵循系统关闭动画设置；隐藏时停止动画和滚动计时器。日/周视图均按日程时长绘制。
+
 | 操作 | 效果 |
 |---|---|
 | `←` `→` | 切换 Tab：日 / 周 / 月 / 年 |
@@ -75,28 +85,30 @@
 
 | 文件 | 说明 |
 |---|---|
-| `tasks.json` | 全部任务、月目标、日记，单文件（schema **v2**）。任务永远属于创建那天（不自动顺延） |
+| `tasks.json` | 全部任务、月目标、日记，单文件（schema **v3**）。任务永远属于创建那天（不自动顺延） |
 | `tasks.json.bak` | 上一次成功保存的版本（每次写入前复制留下；复制失败不会阻断主写入） |
 | `tasks.json.v1.bak` | 从 v1 首次升级到 v2 前保留的原始 v1 文件 |
+| `tasks.json.v2.bak` | 从 v2 升级到 v3 前保留的原始 v2 文件 |
 | `tasks.corrupt-*.json` | 检测到损坏时原文件的备份 |
 | `settings.json` | 可调参数，首次运行写入默认值 |
 | `diag.log` | 本地诊断日志（启动 / 唤起延迟 / 热区与全屏状态切换 / 拖动 / 目标操作等） |
 
-`tasks.json`（v2）结构：
+`tasks.json`（v3）结构：
 
 ```json
 {
-  "version": 2,
-  "tasks": [ { "id": "…", "date": "2026-12-24", "time": "14:00", "title": "…", "state": "todo|doing|done", "createdAt": "…", "order": 0 } ],
+  "version": 3,
+  "tasks": [ { "id": "…", "date": "2026-12-24", "time": "14:00", "durationMinutes": 30, "title": "…", "state": "todo|doing|done", "createdAt": "…", "order": 0 } ],
   "monthGoals": { "2026-12": [ { "id": "…", "text": "…", "done": false, "createdAt": "…" } ] },
   "diary": { "2026-12-24": "多行文本…" }
 }
 ```
 
 - `order`：同一天内从 0 开始的手动顺序；读取 v1 文件（没有 `order`）时按 `(时间, 创建时间)` 自动补齐，行为与 v1 一致。
+- `durationMinutes`：时长（分钟）。旧文件缺少时默认 30 分钟，读取时限制为至少 1 分钟、结束不超过当天 24:00。首次保存 v3 前按来源版本保留 `.v1.bak` 或 `.v2.bak`。
 - `monthGoals` / `diary` 为空时不写入。
 - 校验规则：`tasks` 保持严格校验（任何一条非法 → 整个文件判损坏走恢复流程）；`monthGoals` / `diary` 是新增可选字段，按**宽容**处理：缺字段视为空，单条非法只丢弃该条并在提示条里说明“已忽略 N 条…”，不会让旧数据判坏。
-- **更高版本保护**：若读到 `version` 大于 2 的文件（例如未来版本），进入只读保护：不覆盖、不改名、提示“数据文件来自更新版本的程序”，也不会写入 `.bak`。
+- **更高版本保护**：若读到 `version` 大于 3 的文件（例如未来版本），进入只读保护：不覆盖、不改名、提示“数据文件来自更新版本的程序”，也不会写入 `.bak`。
 
 写入：修改后 400ms 防抖（日记 900ms）→ 先 `File.Copy` 把上一份好文件留作 `.bak` → 再原地覆盖 `tasks.json` 并 `Flush(true)`；收起面板 / 退出前同步落盘；失败自动重试 5 次，仍失败则每 3 秒重试并在面板提示。
 
@@ -157,7 +169,7 @@ $env:DOTNET_ROOT = "$env:USERPROFILE\.dotnet"
 - 便携包：`dist\TodayPanel-1.1.0-win-x64.zip`（约 62MB，解压后双击 `TodayPanel.exe`）
 - 安装包：`dist\TodayPanel-1.1.0-Setup.exe`（自包含；默认安装到 `%LOCALAPPDATA%\Programs\TodayPanel`，安装位置可手动编辑或点“浏览…”选择空文件夹 / 已有安装目录；点“安装”前会弹出“生日快乐”确认弹窗；创建桌面/开始菜单快捷方式；若旧版 `Desktop\TodayPanel-1.0.0-win-x64` 存在可勾选删除；源码在 `tools\installer\`，用 `tools\build-installer.ps1` 重建）
 
-首次运行会在托盘出现图标、在 `%LOCALAPPDATA%\TodayPanel\` 生成 `settings.json`；旧版 v1 数据首次启动自动迁移到 v2 并保留 `tasks.json.v1.bak`。
+首次运行会在托盘出现图标、在 `%LOCALAPPDATA%\TodayPanel\` 生成 `settings.json`；旧版数据首次修改保存时迁移到 v3，并按来源保留 `tasks.json.v1.bak` 或 `tasks.json.v2.bak`。
 
 > `tools/` 下是开发辅助脚本：`gen-icon.ps1` 生成图标、`install-dotnet.ps1` 安装用户级 .NET 8 SDK、`test-lib.ps1` 是 E2E 输入模拟/截图测试库（PowerShell 5.1 对无 BOM 的 UTF-8 脚本按 ANSI 解析，含中文的脚本请保存为 UTF-8 with BOM）。
 
@@ -167,7 +179,7 @@ $env:DOTNET_ROOT = "$env:USERPROFILE\.dotnet"
 App.xaml(.cs)            启动、单实例、消息窗口、托盘与热区装配、锁屏/唤醒复位
 Models/TaskItem.cs       任务模型（id / date / time / title / state / createdAt / order）
 Models/MonthGoal.cs      月目标条目（id / text / done / createdAt）
-Services/                TaskStore（存储 v2、迁移与恢复）、SystemTheme、AppSettings、AutoStart、Diag
+Services/                TaskStore（存储 v3、迁移与恢复）、SystemTheme、AppSettings、AutoStart、Diag
 Native/                  MouseHook(WH_MOUSE_LL)、FullscreenWatcher、TrayIcon、Acrylic、P/Invoke
 Core/HotZoneController   热区状态机（计时 / 位移重置 / 冷却 / 手动收起需离开重入 / 角落容差 / 复位）
 UI/PanelWindow          面板壳、今日层（拖动排序/撤销/日记）、详细层、键盘流、焦点归还、动画

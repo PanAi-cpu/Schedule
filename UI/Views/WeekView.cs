@@ -162,7 +162,7 @@ public sealed class WeekView : Grid
             if (!ReferenceEquals(c, _nowLine) && !ReferenceEquals(c, _nowDot)) _bars.Children.RemoveAt(i);
         }
 
-        int maxY = 24 * 60 - 20;
+        int maxY = 24 * 60 - 1;
         for (int col = 0; col < 7; col++)
         {
             var day = weekStart.AddDays(col);
@@ -177,14 +177,14 @@ public sealed class WeekView : Grid
                 int lane = -1;
                 for (int l = 0; l < laneLastY.Count; l++)
                 {
-                    if (laneLastY[l] <= y - (int)(BarH + 2)) { lane = l; break; }
+                    if (laneLastY[l] <= y) { lane = l; break; }
                 }
                 if (lane < 0)
                 {
                     lane = laneLastY.Count;
                     laneLastY.Add(int.MinValue);
                 }
-                laneLastY[lane] = y;
+                laneLastY[lane] = t.EndMinute;
                 placed.Add((t, lane, y));
             }
 
@@ -260,7 +260,7 @@ public sealed class WeekView : Grid
 
         var bar = new Border
         {
-            Height = BarH,
+            Height = Math.Max(2, t.DurationMinutes - 2),
             Width = width,
             CornerRadius = new CornerRadius(4),
             Padding = new Thickness(4, 0, 4, 0),
@@ -268,7 +268,7 @@ public sealed class WeekView : Grid
             Cursor = Cursors.Hand,
             Tag = t,
             ClipToBounds = true,
-            ToolTip = $"{t.Time} {t.Title}",
+            ToolTip = $"{t.Time} – {t.EndMinute / 60:00}:{t.EndMinute % 60:00} {t.Title}",
         }.SR(Border.BackgroundProperty, bgKey);
 
         bar.MouseEnter += (_, _) => bar.Opacity = 0.86;

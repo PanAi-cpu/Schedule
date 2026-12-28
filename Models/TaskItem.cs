@@ -19,6 +19,11 @@ public sealed class TaskItem
     /// <summary>HH:mm</summary>
     public string Time { get; set; } = "09:00";
 
+    public int DurationMinutes { get; set; } = 30;
+
+    [JsonIgnore]
+    public int EndMinute => Math.Min(1440, MinuteOfDay + DurationMinutes);
+
     public string Title { get; set; } = "";
 
     public TaskState State { get; set; }

@@ -1,6 +1,6 @@
 # 交接说明（给接手的新智能体）
 
-> 1.2 preview.2：新增 `UI/Views/DayView.cs`，默认详细层为日时间轴，月视图点日期也进入日视图。空白点击新建，卡片点击编辑、垂直拖动改时间，15 分钟吸附；沿用 v2 schema，只表示开始时间。编辑和拖动参与面板的 IsTyping/IsDragging，隐藏取消捕获并释放内容。preview.1 的表单已撤回。已实测标题编辑、空白新增 10:15、拖动为 11:15 并落盘，深浅色截图正常。
+> 1.2 preview.3：DayView 使用开始/结束时间块，空白拖选新建、卡片单击选中/双击编辑、拖动保留时长、底边缩放。15 分钟吸附，原位淡影+目标预览，140ms 落位和 120ms 编辑浮层淡入，系统关闭动画时停用。边缘滚动 timer 只在手势中运行。schema v3 新增 durationMinutes；v1/v2 默认 30 分钟并钳制到当天结束，保存前按来源版本备份。已实测拖选 10:00–11:00、平移到 11:00–12:00、拉长至 12:30、编辑 11:15–12:45、Esc 撤销拖动、重启读回、v2.bak、深浅色、隐藏 3 秒 CPU 增量 0ms。
 
 > 当前版本 **v1.1.0**（已完成并验证；旧版 v1.0.0 的桌面文件夹已删除，代码已推送到 GitHub `PanAi-cpu/Schedule`）。
 > 请先通读 `CLAUDE.md`（项目规则，持续生效）、本文件、`README.md` 和相关源码，再动手。用户使用中文交流，请用中文回复。
@@ -102,13 +102,13 @@ UI/Views/YearView.cs     年视图；ClearContent() 收起时释放视觉
 - 尺寸：`DetailWidth 720`，详细层高度 `min(WorkArea*0.80, 668)`；月视图 `MinTotalH 506`（月历 338 + 目标 168），小于此高度内部滚动。
 - `ShowPanel` 开始时 `_isOpen=true` 然后 `ClearUndo / ResetDragState / LoadDiaryForViewDate`；`WarmUp` 仍保持预热隐藏不销毁。
 
-## 3. 数据与持久化约定（v2）
+## 3. 数据与持久化约定（v3）
 
-- `tasks.json`：`{ "version": 2, "tasks": [...], "monthGoals": { "yyyy-MM": [...] }?, "diary": { "yyyy-MM-dd": "..." }? }`。
+- `tasks.json`：`{ "version": 3, "tasks": [...], "monthGoals": { "yyyy-MM": [...] }?, "diary": { "yyyy-MM-dd": "..." }? }`。tasks 新增 durationMinutes；UpdateRange 原子修改起止时间并触发一次 Changed；沿用原有写盘流程。
 - 已拍板约束保持：任务属于创建那天（不滚动）；同一时刻仅一个进行中（加载时 EnforceSingleDoing，新 Doing 会把旧 Doing 改 Todo）；删除无确认（现增加了 6s 撤销条，不是确认框）；主题跟随系统。
 - schema 变更规则：`Version` 升版本号、兼容读旧 v1（缺 `order` 按时间补齐；缺新字段=空）；`ReadFile` 对 tasks 保持严格、对新增可选集合宽容；损坏恢复顺序不变（改名 corrupt → 试 .bak → 空列表提示）；读到未来版本只读保护。
 - 写入防抖：任务/目标 400ms，日记 900ms；`Flush()` 在收起、失焦、退出、`OnSessionEnding` 调用；`SetDiary/目标操作` 不触发 `Changed`（避免重建今日列表/月视图）。
-- 首次 v1→v2 写入前额外复制 `tasks.json.v1.bak`（`.bak` 仍保留上一份好文件）。
+- 首次旧版→v3 写入前按来源版本复制 `tasks.json.v1.bak` / `tasks.json.v2.bak`（`.bak` 仍保留上一份好文件）。
 
 ## 4. 验收基线（v1.1.0 实测）
 

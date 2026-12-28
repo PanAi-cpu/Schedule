@@ -1779,7 +1779,8 @@ public partial class PanelWindow : Window
         if (e.Key == Key.ImeProcessed) return;   // 输入法组合键交给 IME
         if (e.Handled) return;
         if (_layer == Layer.Detail && _tab == DetailTab.Day && _day.HandleKey(e)) return;
-        if (_layer == Layer.Detail && _tab == DetailTab.Day && _day.IsEditing && e.Key == Key.Tab) return;
+        if (_layer == Layer.Detail && _tab == DetailTab.Day && _day.IsEditing &&
+            (e.Key == Key.Tab || e.OriginalSource is Button)) return;
         if (e.OriginalSource is TextBox) return; // 文本框自己处理（快捷输入 / 行内编辑）
         if (!_isOpen) return;
 
