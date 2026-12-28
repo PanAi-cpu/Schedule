@@ -63,6 +63,9 @@ public static class SystemTheme
         {
             var text = C(0x1C, 0x1C, 0x1E);
             Put(res, "Brush.Surface", A(0xF2, 0xFF, 0xFF, 0xFF));
+            Put(res, "Brush.Paper", C(0xFF, 0xFF, 0xFF));
+            Put(res, "Brush.GridLine", C(0xCE, 0xD4, 0xDD));
+            Put(res, "Brush.Hour", C(0x44, 0x50, 0x62));
             Put(res, "Brush.Text", text);
             Put(res, "Brush.TextSecondary", C(0x6B, 0x6B, 0x73));
             Put(res, "Brush.TextTertiary", C(0x9C, 0x9C, 0xA4));
@@ -90,6 +93,9 @@ public static class SystemTheme
         else
         {
             Put(res, "Brush.Surface", A(0xF2, 0x1E, 0x1F, 0x23));
+            Put(res, "Brush.Paper", C(0x27, 0x29, 0x30));
+            Put(res, "Brush.GridLine", C(0x4A, 0x4E, 0x58));
+            Put(res, "Brush.Hour", C(0xC4, 0xCC, 0xDB));
             Put(res, "Brush.Text", C(0xF1, 0xF1, 0xF4));
             Put(res, "Brush.TextSecondary", C(0xA6, 0xA6, 0xB0));
             Put(res, "Brush.TextTertiary", C(0x75, 0x75, 0x7F));

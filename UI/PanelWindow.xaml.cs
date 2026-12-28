@@ -33,7 +33,7 @@ public partial class PanelWindow : Window
     const double FooterBlockH = 42;
     const double NoticeBlockH = 40;
     const double UndoBlockH = 34;
-    const double DiaryBlockH = 88;
+    const double NotesHeight = 144;
     const double ListPadH = 6;
     const double DragThreshold = 6;
     const double AutoScrollEdge = 24;
@@ -81,9 +81,7 @@ public partial class PanelWindow : Window
     int _undoIndex;
     readonly DispatcherTimer _undoTimer;
 
-    // 日记
-    bool _diaryLoading;
-    DateOnly _diaryShownDate;
+    readonly NotesView _todayNotes, _detailNotes;
 
     // 拖动排序
     Border? _pendingRow;
@@ -118,7 +116,7 @@ public partial class PanelWindow : Window
     int _sizeDur;
 
     readonly DayView _day;
-    readonly WeekView _week;
+
     readonly MonthView _month;
     readonly YearView _year;
 
@@ -166,20 +164,27 @@ public partial class PanelWindow : Window
             }
         };
 
+        _todayNotes = new NotesView(store, true);
+        _detailNotes = new NotesView(store, false);
+        TodayNotesHost.Children.Add(_todayNotes);
+        DetailNotesHost.Children.Add(_detailNotes);
+        foreach (var notes in new[] { _todayNotes, _detailNotes })
+        {
+            notes.Leave += FocusSelf;
+            notes.Dismiss += () => Collapse(CollapseReason.Esc);
+            notes.LostKeyboardFocus += (_, _) => OnTextInputLostFocus();
+        }
         _day = new DayView(_store);
+        _day.DayRequested += day => { _focusDate = day; SetTab(DetailTab.Day); };
         _day.LeaveRequested += () => { if (_isOpen && _layer == Layer.Detail) DetailFocus.Focus(); };
         ViewHost.Children.Add(_day);
-        _week = new WeekView(DetailWidth - 32);
         _month = new MonthView();
         _year = new YearView();
-        _week.Visibility = Visibility.Collapsed;
         _month.Visibility = Visibility.Collapsed;
         _year.Visibility = Visibility.Collapsed;
-        ViewHost.Children.Add(_week);
         ViewHost.Children.Add(_month);
         ViewHost.Children.Add(_year);
 
-        _week.TaskClicked += OnWeekTaskClicked;
         _month.DayClicked += OnMonthDayClicked;
         _month.LeaveGoalsRequested += () => DetailFocus.Focus();
         _month.ShiftRequested += dir => { if (_layer == Layer.Detail && _tab == DetailTab.Month) ShiftPeriod(dir); };
@@ -207,8 +212,6 @@ public partial class PanelWindow : Window
         };
         Surface.MouseLeave += (_, _) => OnSurfaceMouseLeave();
         QuickInput.LostKeyboardFocus += (_, _) => OnTextInputLostFocus();
-        DiaryBox.LostKeyboardFocus += (_, _) => OnTextInputLostFocus();
-        _diaryShownDate = DateOnly.FromDateTime(DateTime.Now);
     }
 
     void OnTextInputLostFocus()
@@ -401,7 +404,6 @@ public partial class PanelWindow : Window
             // 详细层用过后收起：释放其视觉对象，避免常驻内存随使用次数/视图增长
             _detailUsed = false;
             _day.ClearContent();
-            _week.ClearContent();
             _month.ClearContent();
             _year.ClearContent();
             Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
@@ -616,8 +618,8 @@ public partial class PanelWindow : Window
 
     // ======================= 今日层 =======================
 
-    bool IsTyping => (_layer == Layer.Detail && _tab == DetailTab.Day && _day.IsEditing) || QuickInput.IsKeyboardFocused
-        || DiaryBox.IsKeyboardFocused
+    bool IsTyping => (_layer == Layer.Detail && _day.IsEditing) || QuickInput.IsKeyboardFocused
+        || _todayNotes.IsKeyboardFocusWithin || _detailNotes.IsKeyboardFocusWithin
         || (_editBox != null && _editBox.IsKeyboardFocused)
         || (_layer == Layer.Detail && _month.IsTyping);
 
@@ -666,7 +668,7 @@ public partial class PanelWindow : Window
         TaskList.Children.Clear();
         _editBox = null;
 
-        UpdateDiaryUi();
+
         UndoBar.Visibility = _undoTask != null ? Visibility.Visible : Visibility.Collapsed;
         if (_undoTask != null) UndoText.Text = $"已删除「{Shorten(_undoTask.Title, 14)}」";
 
@@ -675,7 +677,9 @@ public partial class PanelWindow : Window
         double maxH = Math.Max(200, workH * TodayMaxRatio);
         double noticeBlock = _noticeVisible ? NoticeBlockH : 0;
         double undoBlock = _undoTask != null ? UndoBlockH : 0;
-        double fixedH = HeaderBlockH + FooterBlockH + DiaryBlockH + noticeBlock + undoBlock;
+        double baseH = HeaderBlockH + FooterBlockH + noticeBlock + undoBlock;
+        TodayNotesHost.Height = Math.Clamp(maxH - baseH - RowH * 2 - ListPadH, 86, NotesHeight);
+        double fixedH = baseH + TodayNotesHost.Height;
 
         int capacity = Math.Max(1, (int)Math.Floor((maxH - fixedH - ListPadH) / RowH));
         bool foldDone = false;
@@ -1580,8 +1584,7 @@ public partial class PanelWindow : Window
 
     void UpdateNowLine()
     {
-        if (_isOpen && _layer == Layer.Detail && _tab == DetailTab.Day) _day.UpdateNow();
-        if (_isOpen && _layer == Layer.Detail && _tab == DetailTab.Week) _week.UpdateNow(DateTime.Now);
+        if (_isOpen && _layer == Layer.Detail && _tab is DetailTab.Day or DetailTab.Week) _day.UpdateNow();
     }
 
     // ======================= 详细层 =======================
@@ -1656,8 +1659,9 @@ public partial class PanelWindow : Window
         if (_layer != Layer.Detail) return;
         UpdateDetailHeader();
 
-        _day.Visibility = _tab == DetailTab.Day ? Visibility.Visible : Visibility.Collapsed;
-        _week.Visibility = _tab == DetailTab.Week ? Visibility.Visible : Visibility.Collapsed;
+        bool timeline = _tab is DetailTab.Day or DetailTab.Week;
+        DetailNotesHost.Visibility = _day.Visibility = timeline ? Visibility.Visible : Visibility.Collapsed;
+        if (timeline) _detailNotes.ShowPeriod(_focusDate, _tab == DetailTab.Week);
         _month.Visibility = _tab == DetailTab.Month ? Visibility.Visible : Visibility.Collapsed;
         _year.Visibility = _tab == DetailTab.Year ? Visibility.Visible : Visibility.Collapsed;
 
@@ -1665,22 +1669,9 @@ public partial class PanelWindow : Window
         switch (_tab)
         {
             case DetailTab.Day:
-                _day.SetDay(_focusDate);
-                break;
             case DetailTab.Week:
-            {
-                var start = Ui.StartOfWeek(_focusDate);
-                var end = start.AddDays(6);
-                var map = new Dictionary<DateOnly, List<TaskItem>>();
-                foreach (var t in _store.Tasks)
-                {
-                    if (t.Day < start || t.Day > end) continue;
-                    if (!map.TryGetValue(t.Day, out var l)) map[t.Day] = l = new List<TaskItem>();
-                    l.Add(t);
-                }
-                _week.SetWeek(start, map, today, scrollToNow: true);
+                _day.SetDay(_focusDate, _tab == DetailTab.Week);
                 break;
-            }
             case DetailTab.Month:
                 _month.SetMonth(new DateOnly(_focusDate.Year, _focusDate.Month, 1), _store, today, _focusDate);
                 break;
@@ -1737,25 +1728,6 @@ public partial class PanelWindow : Window
         text.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
     }
 
-    void OnWeekTaskClicked(TaskItem t)
-    {
-        _month.PrepareLeave();
-        _layer = Layer.Today;
-        _viewDate = t.Day;
-        _viewIsToday = _viewDate == DateOnly.FromDateTime(DateTime.Now);
-        _selectedId = t.Id;
-        _tab = DetailTab.Day;
-        ClearUndo();
-        DetailLayer.Visibility = Visibility.Collapsed;
-        TodayLayer.Visibility = Visibility.Visible;
-        LoadDiaryForViewDate();
-        double h = RefreshTodayList();
-        AnimateWindowTo(TodayW, h);
-        BeginAwaitReenter(h);
-        FocusSelf();
-        ScrollSelectedIntoView();
-    }
-
     void OnMonthDayClicked(DateOnly d)
     {
         _month.PrepareLeave();
@@ -1778,8 +1750,17 @@ public partial class PanelWindow : Window
     {
         if (e.Key == Key.ImeProcessed) return;   // 输入法组合键交给 IME
         if (e.Handled) return;
-        if (_layer == Layer.Detail && _tab == DetailTab.Day && _day.HandleKey(e)) return;
-        if (_layer == Layer.Detail && _tab == DetailTab.Day && _day.IsEditing &&
+        bool timeline = _layer == Layer.Detail && _tab is DetailTab.Day or DetailTab.Week;
+        if (e.Key == Key.M && Keyboard.Modifiers == ModifierKeys.Control && !IsDragging &&
+            (_layer == Layer.Today || timeline) && !_day.IsEditing && _editingId == null)
+        {
+            e.Handled = true;
+            (timeline ? _detailNotes : _todayNotes).FocusField(true);
+            return;
+        }
+        if (_todayNotes.IsKeyboardFocusWithin || _detailNotes.IsKeyboardFocusWithin) return;
+        if (timeline && _day.HandleKey(e)) return;
+        if (timeline && _day.IsEditing &&
             (e.Key == Key.Tab || e.OriginalSource is Button)) return;
         if (e.OriginalSource is TextBox) return; // 文本框自己处理（快捷输入 / 行内编辑）
         if (!_isOpen) return;
@@ -1883,6 +1864,7 @@ public partial class PanelWindow : Window
             case Key.Tab:
                 e.Handled = true;
                 if (_tab == DetailTab.Month && !_month.IsGoalFocusWithin) _month.FocusGoals();
+                else if (_tab is DetailTab.Day or DetailTab.Week) _detailNotes.FocusField();
                 break;
         }
     }
@@ -2039,7 +2021,7 @@ public partial class PanelWindow : Window
         else if (e.Key == Key.Tab)
         {
             e.Handled = true;
-            DiaryBox.Focus();
+            _todayNotes.FocusField();
         }
     }
 
@@ -2065,62 +2047,5 @@ public partial class PanelWindow : Window
 
     // ======================= 日记 =======================
 
-    void LoadDiaryForViewDate()
-    {
-        _diaryLoading = true;
-        try
-        {
-            _diaryShownDate = _viewDate;
-            var text = _store.DiaryFor(_viewDate);
-            if (DiaryBox.Text != text)
-            {
-                DiaryBox.Text = text;
-                DiaryBox.CaretIndex = DiaryBox.Text.Length;
-            }
-        }
-        finally
-        {
-            _diaryLoading = false;
-        }
-        UpdateDiaryUi();
-    }
-
-    void UpdateDiaryUi()
-    {
-        var today = DateOnly.FromDateTime(DateTime.Now);
-        bool isToday = _viewDate == today;
-        DiaryDateHint.Text = isToday ? "" : $"{_viewDate.Month}月{_viewDate.Day}日";
-        DiaryPlaceholder.Text = isToday ? "记一下今天…" : $"记一下 {_viewDate.Month}月{_viewDate.Day}日…";
-        UpdateDiaryPlaceholder();
-    }
-
-    void UpdateDiaryPlaceholder()
-    {
-        if (DiaryPlaceholder != null)
-            DiaryPlaceholder.Visibility = DiaryBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    void DiaryBox_TextChanged(object sender, TextChangedEventArgs e)
-    {
-        UpdateDiaryPlaceholder();
-        if (_diaryLoading) return;
-        if (_diaryShownDate != _viewDate) return;
-        _store.SetDiary(_viewDate, DiaryBox.Text);
-    }
-
-    void DiaryBox_KeyDown(object sender, KeyEventArgs e)
-    {
-        if (e.Key == Key.ImeProcessed) return; // 输入法组合中：回车换行/确认交给 IME，Esc 先取消组合
-        if (e.Key == Key.Escape)
-        {
-            e.Handled = true;
-            Collapse(CollapseReason.Esc);
-        }
-        else if (e.Key == Key.Tab)
-        {
-            e.Handled = true;
-            _store.Flush();
-            FocusSelf();
-        }
-    }
+    void LoadDiaryForViewDate() => _todayNotes.ShowPeriod(_viewDate, false);
 }

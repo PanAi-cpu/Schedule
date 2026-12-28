@@ -6,5 +6,5 @@ if not errorlevel 1 (
   pause
   exit /b 1
 )
-set "TODAYPANEL_DATA_DIR=%LOCALAPPDATA%\TodayPanel\Preview3"
+set "TODAYPANEL_DATA_DIR=%LOCALAPPDATA%\TodayPanel\Preview4"
 start "" "%~dp0TodayPanel.exe"

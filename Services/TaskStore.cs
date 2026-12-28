@@ -9,7 +9,7 @@ using TodayPanel.Models;
 namespace TodayPanel.Services;
 
 /// <summary>
-/// tasks.json 单文件存储（schema v3，新增日程时长）：
+/// tasks.json 单文件存储（schema v4，增加备忘录和周记）：
 /// - 启动读一次，之后只走内存
 /// - 修改后防抖写入；写前先把上一份好文件复制为 .bak，再原地覆盖 + Flush(true)
 /// - 原文件损坏：改名为 tasks.corrupt-时间戳.json，先尝试从 .bak 恢复，失败才空列表启动
@@ -18,7 +18,7 @@ namespace TodayPanel.Services;
 /// </summary>
 public sealed class TaskStore
 {
-    public const int SchemaVersion = 3;
+    public const int SchemaVersion = 4;
     const int SaveDebounceMs = 400;
     const int DiaryDebounceMs = 900;
     const int MaxDiaryLength = 20000;
@@ -30,12 +30,14 @@ public sealed class TaskStore
         public List<TaskItem> Tasks { get; set; } = new();
         public Dictionary<string, List<MonthGoal>>? MonthGoals { get; set; }
         public Dictionary<string, string>? Diary { get; set; }
+        public Dictionary<string, JsonElement>? Notes { get; set; }
     }
 
     sealed record ParsedFile(
         List<TaskItem> Tasks,
         Dictionary<string, List<MonthGoal>> Goals,
         Dictionary<string, string> Diary,
+        Dictionary<string, string> Notes,
         int Version,
         int Dropped);
 
@@ -59,6 +61,7 @@ public sealed class TaskStore
     List<TaskItem> _tasks = new();
     Dictionary<string, List<MonthGoal>> _goals = new();
     Dictionary<string, string> _diary = new();
+    Dictionary<string, string> _notes = new();
     bool _dirty;
     bool _readOnly;
     bool _migrationBackupDone = true;
@@ -133,7 +136,7 @@ public sealed class TaskStore
             }
             ApplyParsed(parsed);
             _migrationBackupDone = parsed.Version >= SchemaVersion;
-            if (parsed.Dropped > 0) AppendNotice($"已忽略 {parsed.Dropped} 条无效的目标/日记记录。");
+            if (parsed.Dropped > 0) AppendNotice($"已忽略 {parsed.Dropped} 条无效的目标或笔记记录。");
             return;
         }
         catch (Exception ex)
@@ -161,7 +164,7 @@ public sealed class TaskStore
                     ApplyParsed(parsed);
                     _migrationBackupDone = parsed.Version >= SchemaVersion;
                     LoadNotice = "数据文件损坏，已从 .bak 备份恢复。";
-                    if (parsed.Dropped > 0) AppendNotice($"已忽略 {parsed.Dropped} 条无效的目标/日记记录。");
+                    if (parsed.Dropped > 0) AppendNotice($"已忽略 {parsed.Dropped} 条无效的目标或笔记记录。");
                     _dirty = true;
                     ScheduleSave();
                     return;
@@ -185,6 +188,7 @@ public sealed class TaskStore
         _tasks = parsed.Tasks;
         _goals = parsed.Goals;
         _diary = parsed.Diary;
+        _notes = parsed.Notes;
         EnforceSingleDoing();
         NormalizeOrders(_tasks);
     }
@@ -212,7 +216,7 @@ public sealed class TaskStore
         var model = JsonSerializer.Deserialize<FileModel>(text, JsonOpts) ?? throw new InvalidDataException("empty file");
         int version = model.Version <= 0 ? 1 : model.Version;
         if (version > SchemaVersion)
-            return new ParsedFile(new(), new(), new(), version, 0);
+            return new ParsedFile(new(), new(), new(), new(), version, 0);
 
         var list = model.Tasks ?? throw new InvalidDataException("no tasks array");
         var seen = new HashSet<string>();
@@ -283,7 +287,25 @@ public sealed class TaskStore
             }
         }
 
-        return new ParsedFile(clean, goals, diary, version, dropped);
+        var notes = new Dictionary<string, string>();
+        if (model.Notes != null)
+        {
+            foreach (var (key, value) in model.Notes)
+            {
+                var parts = key.Split('/');
+                if (parts.Length != 2 || parts[0] is not ("memo" or "journal" or "weekMemo")
+                    || !DateOnly.TryParseExact(parts[1], "yyyy-MM-dd", out var date)
+                    || (parts[0] != "memo" && date.DayOfWeek != DayOfWeek.Monday)
+                    || value.ValueKind != JsonValueKind.String)
+                {
+                    dropped++;
+                    continue;
+                }
+                var note = value.GetString();
+                if (!string.IsNullOrWhiteSpace(note)) notes[key] = note[..Math.Min(note.Length, MaxDiaryLength)];
+            }
+        }
+        return new ParsedFile(clean, goals, diary, notes, version, dropped);
     }
 
     void EnforceSingleDoing()
@@ -344,12 +366,22 @@ public sealed class TaskStore
         Touch();
     }
 
-    public void UpdateRange(TaskItem task, int start, int end, string title)
+    public void UpdateRange(TaskItem task, int start, int end, string title, DateOnly? destination = null)
     {
         if (_readOnly) return;
         start = Math.Clamp(start, 0, 1439);
         end = Math.Clamp(end, start + 1, 1440);
         task.DurationMinutes = end - start;
+        if (destination is DateOnly day && task.Day != day)
+        {
+            var previous = task.Day;
+            var list = ForDate(day);
+            int index = list.FindIndex(item => item.MinuteOfDay > start);
+            list.Insert(index < 0 ? list.Count : index, task);
+            task.Date = day.ToString("yyyy-MM-dd");
+            ApplyDayOrder(ForDate(previous));
+            ApplyDayOrder(list);
+        }
         Update(task, TimeSpan.FromMinutes(start), title);
     }
 
@@ -444,6 +476,25 @@ public sealed class TaskStore
 
     // ======================= 日记 =======================
 
+    static string NoteKey(DateOnly date, bool week, bool memo)
+    {
+        string prefix = week ? (memo ? "weekMemo" : "journal") : "memo";
+        return $"{prefix}/{date:yyyy-MM-dd}";
+    }
+
+    public string GetNote(DateOnly date, bool week, bool memo) =>
+        !week && !memo ? DiaryFor(date) : _notes.GetValueOrDefault(NoteKey(date, week, memo), "");
+
+    public void SetNote(DateOnly date, bool week, bool memo, string text)
+    {
+        if (_readOnly) return;
+        if (!week && !memo) { SetDiary(date, text); return; }
+        var key = NoteKey(date, week, memo);
+        if (string.IsNullOrWhiteSpace(text)) _notes.Remove(key);
+        else _notes[key] = text[..Math.Min(text.Length, MaxDiaryLength)];
+        MarkDirty(notify: false, delay: DiaryDebounceMs);
+    }
+
     public string DiaryFor(DateOnly day)
     {
         var key = day.ToString("yyyy-MM-dd");
@@ -512,6 +563,7 @@ public sealed class TaskStore
                 Tasks = _tasks,
                 MonthGoals = _goals.Count > 0 ? _goals : null,
                 Diary = _diary.Count > 0 ? _diary : null,
+                Notes = _notes.Count == 0 ? null : _notes.ToDictionary(p => p.Key, p => JsonSerializer.SerializeToElement(p.Value)),
             };
             var json = JsonSerializer.Serialize(model, JsonOpts);
             var bytes = Encoding.UTF8.GetBytes(json);
@@ -521,12 +573,13 @@ public sealed class TaskStore
             {
                 try
                 {
-                    var v1bak = _path + $".v{_loadedVersion}.bak";
-                    if (!File.Exists(v1bak)) File.Copy(_path, v1bak);
+                    var originalBackup = _path + $".v{_loadedVersion}.bak";
+                    if (!File.Exists(originalBackup)) File.Copy(_path, originalBackup);
                 }
                 catch (Exception ex)
                 {
-                    Diag.Log("v1 backup failed: " + ex.Message);
+                    Diag.Log("migration backup failed: " + ex.Message);
+                    throw;
                 }
                 _migrationBackupDone = true;
             }

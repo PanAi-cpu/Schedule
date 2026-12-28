@@ -39,6 +39,8 @@ public sealed class HotZoneController : IDisposable
     bool _blockedLogged;
     // 手动收起（Esc/点外/托盘）后指针可能仍停在判定区内：必须先离开再进入才重新计时，避免“关不掉”
     bool _requireReenter;
+    int _clickCount;
+    long _firstClick;
 
     public event Action? Triggered;
 
@@ -60,6 +62,7 @@ public sealed class HotZoneController : IDisposable
         _cooldownTimer.Tick += CooldownTick;
 
         _hook.MouseMove += OnMouseMove;
+        _hook.LeftReleased += OnLeftReleased;
     }
 
     public void Start()
@@ -78,6 +81,7 @@ public sealed class HotZoneController : IDisposable
 
     public void SetManualEnabled(bool enabled)
     {
+        _clickCount = 0;
         _manualEnabled = enabled;
         if (!enabled) StopTiming();
         UpdateHook();
@@ -86,6 +90,7 @@ public sealed class HotZoneController : IDisposable
 
     public void OnPanelShown()
     {
+        _clickCount = 0;
         _panelVisible = true;
         if (_state == State.Timing) StopTiming();
     }
@@ -119,6 +124,7 @@ public sealed class HotZoneController : IDisposable
         _cooldownTimer.Stop();
         _arc.HideArc();
         _state = State.Idle;
+        _clickCount = 0;
         _requireReenter = true;
         _blockedLogged = false;
     }
@@ -167,6 +173,34 @@ public sealed class HotZoneController : IDisposable
         return true;
     }
 
+    void OnLeftReleased(Point p)
+    {
+        if (!EffectiveEnabled || _panelVisible || !InZone(p) || FullscreenWatcher.IsBlockingFullscreen())
+        {
+            _clickCount = 0;
+            return;
+        }
+        long now = Environment.TickCount64;
+        if (_clickCount == 0 || now - _firstClick > 650)
+        {
+            _firstClick = now;
+            _clickCount = 0;
+        }
+        if (++_clickCount < 3) return;
+        _clickCount = 0;
+        // 等第三次抬键送达原窗口后再激活，避免误点面板。
+        _arc.Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (!EffectiveEnabled || _panelVisible || FullscreenWatcher.IsBlockingFullscreen()
+                || !NativeMethods.GetCursorPos(out var pos) || !InZone(new Point(pos.X, pos.Y))) return;
+            StopTiming();
+            _cooldownTimer.Stop();
+            _state = State.Triggered;
+            Diag.Log("hotzone triggered by triple click");
+            Triggered?.Invoke();
+        }));
+    }
+
     void OnMouseMove(Point p)
     {
         if (_disposed) return;
@@ -175,7 +209,7 @@ public sealed class HotZoneController : IDisposable
         if (_panelVisible) return;
 
         bool inside = InZone(p);
-        if (!inside) _requireReenter = false;
+        if (!inside) { _requireReenter = false; _clickCount = 0; }
         if (_state == State.Idle)
         {
             if (inside && !_requireReenter && !_cooldownTimer.IsEnabled) TryBeginInZone(p);

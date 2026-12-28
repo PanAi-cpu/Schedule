@@ -17,6 +17,7 @@ public sealed class MouseHook : IDisposable
 
     /// <summary>鼠标移动（屏幕物理像素）</summary>
     public event Action<Point>? MouseMove;
+    public event Action<Point>? LeftReleased;
 
     public MouseHook()
     {
@@ -40,10 +41,13 @@ public sealed class MouseHook : IDisposable
 
     IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode >= 0 && wParam.ToInt64() == NativeMethods.WM_MOUSEMOVE)
+        const int LeftButtonUp = 0x0202;
+        if (nCode >= 0 && wParam.ToInt64() is NativeMethods.WM_MOUSEMOVE or LeftButtonUp)
         {
             var data = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
-            MouseMove?.Invoke(new Point(data.pt.X, data.pt.Y));
+            var point = new Point(data.pt.X, data.pt.Y);
+            if (wParam.ToInt64() == LeftButtonUp) LeftReleased?.Invoke(point);
+            else MouseMove?.Invoke(point);
         }
         return NativeMethods.CallNextHookEx(_hook, nCode, wParam, lParam);
     }

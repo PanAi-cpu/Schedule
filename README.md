@@ -1,6 +1,6 @@
 # 今日日程（TodayPanel）
 
-试用 1.2.0-preview.3 时，先从托盘退出已运行的版本，再双击预览包内的 `Try-Preview.cmd`。试用数据单独保存在 `%LOCALAPPDATA%\TodayPanel\Preview3`。直接运行 `TodayPanel.exe` 会使用正式数据，首次保存会升级到 v3，旧版本无法编辑升级后的文件。重建预览包时将 `tools/Try-Preview.cmd` 复制到发布目录中，与程序放在同一级。
+试用 1.2.0-preview.4 时，先从托盘退出已运行的版本，再双击预览包内的 `Try-Preview.cmd`。试用数据单独保存在 `%LOCALAPPDATA%\TodayPanel\Preview4`。直接运行 `TodayPanel.exe` 会使用正式数据，首次保存会升级到 v4，旧版本无法编辑升级后的文件。重建预览包时将 `tools/Try-Preview.cmd` 复制到发布目录中，与程序放在同一级。
 
 一个零视觉常驻、停留唤起、失焦即收的今日日程下拉面板（Windows 11，单进程，本地存储，不联网）。
 
@@ -8,6 +8,7 @@
 
 ### 热区与唤起
 - 主屏左上角有一块**不可见的判定区**（默认 40×40 DIP，`settings.json` 可调）。指针顶在正角落 `(0,0)` 静止不动也能正常计时弹出（对贴边时略微为负的坐标有少量容差，计时期间以实际光标位置为准）。
+- 在主屏左上角热区内 650ms 内左键连点三次可立即唤起。全屏屏蔽仍有效，三次点击也会传给原窗口。
 - 鼠标进入判定区开始计时，角上出现 2px 进度弧；**停留满 2 秒**（可调 0.5–5 秒）面板滑出。
 - 离开判定区、或计时期间位移超过 30 DIP（以进入点为锚点）→ 重置计时；快速划过不会触发。
 - 面板因**鼠标移出**收起后 500ms 内不重新计时；500ms 后若鼠标仍停在判定区内会重新计时。
@@ -35,7 +36,7 @@
 | `Space` | 切换所选任务状态 |
 | `Enter` | 行内编辑（`HH:mm 标题`，Enter 保存 / Esc 取消 / Tab 保存并返回） |
 | `Delete` | 删除所选任务（无确认，改为底部出现 6 秒撤销条，可点“撤销”或按 `Ctrl+Z` 恢复） |
-| `Tab` | 列表 → 快捷输入框 → 日记 → 列表 循环 |
+| `Tab` | 列表 → 快捷输入框 → 日记 → 当日备忘录 → 列表 循环 |
 | `→` / 点顶部或“时间轴” | 进入详细层（单日时间轴） |
 | `Esc` | 收起 |
 
@@ -44,18 +45,17 @@
 - 输入法组合输入中：回车不提交（交给 IME），Esc 先取消组合。
 - 已完成任务灰显 + 删除线；进行中任务左侧有强调色条；状态切换图标有 130ms 轻量弹入动效。
 - 列表放不下时自动把已完成折叠为“已完成 (k)”，点击展开；今天没有任务时显示空状态。
-- **日记**（今日层最下面，独立命名元素，不随任务列表重建）：
-  - 按日期（`yyyy-MM-dd`）保存；查看其它日期时显示该日日记并提示日期。
-  - 多行输入：`Enter` 换行，`Tab` 回到任务列表，`Esc` 收起面板（中文输入法组合中交给 IME）。
+- **日记与当日备忘录** 在今日层上下排列，与日视图底部共享同一天的内容。今日、日、周视图中可用 Ctrl+M 直接到备忘录末尾。
+  - Enter 换行，今日层 Tab 从日记到备忘录再回到列表，Esc 收起。中文输入法组词时优先处理候选。
   - 输入防抖 900ms 保存，失焦 / 收起时立即落盘；单篇上限 20000 字；纯空白视为清空。
-  - 正在日记里输入时鼠标移出不会收起。
+  - 正在笔记里输入时鼠标移出不会收起。
 - 面板开着跨过 00:00 会自动切到新的一天；若届时正在打字或拖动，会推迟到忙完（失焦 / 松手）后切换。
 - 点“回到今天”可从被下钻查看的其它日期返回今天。
 - 保存失败时顶部出现不可关闭的提示“自动保存失败，数据暂存在内存中，稍后会自动重试”（每 3 秒自动重试，成功后提示消失）。
 
 ### 详细层（同窗口内，宽度 720）
 
-1.2 preview.3 默认打开**单日时间轴**，也可从今日层底部“时间轴”进入。交互参考 [Outlook 日历创建日程](https://support.microsoft.com/en-us/outlook/create-modify-or-delete-a-meeting-request-or-appointment-in-outlook-com) 和 [日历时间刻度](https://support.microsoft.com/en-us/outlook/calendar/change-the-calendar-time-scale-in-outlook)。
+1.2 preview.4 默认打开**单日时间轴**，也可从今日层底部“时间轴”进入。交互参考 [Outlook 日历创建日程](https://support.microsoft.com/en-us/outlook/create-modify-or-delete-a-meeting-request-or-appointment-in-outlook-com) 和 [日历时间刻度](https://support.microsoft.com/en-us/outlook/calendar/change-the-calendar-time-scale-in-outlook)。
 
 - 空白处点击新建 30 分钟日程，或拖出一个时间段再输入标题；卡片高度表示真实时长。
 - 单击卡片选中，双击或 Enter 打开浮动编辑框；开始、结束时间可直接输入，结束最晚 24:00，暂不支持跨天。
@@ -72,7 +72,7 @@
 | 点“今天” | 回到当前周期 |
 | `Tab` | 月视图下：日历焦点 ↔ 本月目标区（目标行 / 输入框） |
 
-- **周视图**：7 列 × 24 小时时间轴，任务按开始分钟定位为短条（同一列重叠时自动并排分道），当前时间一条强调色横线，打开时自动滚到当前时间附近。点短条 → 回到该日的今日层并选中该任务。
+- **周视图** 与日视图共用时间轴。空白处拖选新建，双击日程编辑，拖动底边调整时长，横向拖到另一列可改期。点列头进入对应日视图。底部周记和周备忘录按当周周一的日期保存，跨年沿用同一规则。
 - **月视图**：周一为首的 6×7 网格，每格 日期 + 最多 2 条任务标题 + `+N`。点某日 → 打开该日时间轴。网格下方是 **本月目标** 区（占 168 DIP，小屏时整体可滚动，月历格最小高度 52 DIP）：
   - 底部输入框回车添加；点左侧圆点切换完成；双击文字或 `Enter` 行内编辑（Enter 保存 / Esc 取消 / Tab 保存并退出目标区）；点右侧 `×` 或 `Delete` 删除。
   - 键盘：`Tab` 从日历进入目标区（有目标选中行，空则落到输入框），`↑↓` 选择、`Space` 勾选、`Enter` 编辑、`Delete` 删除、`Esc` / `Tab` 返回日历；目标区聚焦时 `←→` 不切换 Tab；`PageUp/PageDown` 在输入框里也能翻月。
@@ -85,32 +85,34 @@
 
 | 文件 | 说明 |
 |---|---|
-| `tasks.json` | 全部任务、月目标、日记，单文件（schema **v3**）。任务永远属于创建那天（不自动顺延） |
+| `tasks.json` | 全部任务、月目标、日记、周记和备忘录，单文件（schema **v4**）。任务仅手动改期，不自动顺延 |
 | `tasks.json.bak` | 上一次成功保存的版本（每次写入前复制留下；复制失败不会阻断主写入） |
 | `tasks.json.v1.bak` | 从 v1 首次升级到 v2 前保留的原始 v1 文件 |
-| `tasks.json.v2.bak` | 从 v2 升级到 v3 前保留的原始 v2 文件 |
+| `tasks.json.v2.bak` | 从 v2 升级前的原始文件 |
+| `tasks.json.v3.bak` | 从 v3 升级前的原始文件 |
 | `tasks.corrupt-*.json` | 检测到损坏时原文件的备份 |
 | `settings.json` | 可调参数，首次运行写入默认值 |
 | `diag.log` | 本地诊断日志（启动 / 唤起延迟 / 热区与全屏状态切换 / 拖动 / 目标操作等） |
 
-`tasks.json`（v3）结构：
+`tasks.json`（v4）结构：
 
 ```json
 {
-  "version": 3,
+  "version": 4,
   "tasks": [ { "id": "…", "date": "2026-12-24", "time": "14:00", "durationMinutes": 30, "title": "…", "state": "todo|doing|done", "createdAt": "…", "order": 0 } ],
   "monthGoals": { "2026-12": [ { "id": "…", "text": "…", "done": false, "createdAt": "…" } ] },
-  "diary": { "2026-12-24": "多行文本…" }
+  "diary": { "2026-12-24": "多行文本…" },
+  "notes": { "memo/2026-12-24": "日备忘", "journal/2026-12-21": "周记", "weekMemo/2026-12-21": "周备忘" }
 }
 ```
 
 - `order`：同一天内从 0 开始的手动顺序；读取 v1 文件（没有 `order`）时按 `(时间, 创建时间)` 自动补齐，行为与 v1 一致。
-- `durationMinutes`：时长（分钟）。旧文件缺少时默认 30 分钟，读取时限制为至少 1 分钟、结束不超过当天 24:00。首次保存 v3 前按来源版本保留 `.v1.bak` 或 `.v2.bak`。
-- `monthGoals` / `diary` 为空时不写入。
-- 校验规则：`tasks` 保持严格校验（任何一条非法 → 整个文件判损坏走恢复流程）；`monthGoals` / `diary` 是新增可选字段，按**宽容**处理：缺字段视为空，单条非法只丢弃该条并在提示条里说明“已忽略 N 条…”，不会让旧数据判坏。
-- **更高版本保护**：若读到 `version` 大于 3 的文件（例如未来版本），进入只读保护：不覆盖、不改名、提示“数据文件来自更新版本的程序”，也不会写入 `.bak`。
+- `durationMinutes`：时长（分钟）。旧文件缺少时默认 30 分钟，读取时限制为至少 1 分钟、结束不超过当天 24:00。首次保存 v4 前按来源版本保留 `.v1.bak` 、`.v2.bak` 或 `.v3.bak`。
+- `monthGoals` / `diary` / `notes` 为空时不写入。
+- 校验规则：`tasks` 保持严格校验（任何一条非法 → 整个文件判损坏走恢复流程）；`monthGoals` / `diary` / `notes` 是新增可选字段，按**宽容**处理：缺字段视为空，单条非法只丢弃该条并在提示条里说明“已忽略 N 条…”，不会让旧数据判坏。
+- **更高版本保护**：若读到 `version` 大于 4 的文件（例如未来版本），进入只读保护：不覆盖、不改名、提示“数据文件来自更新版本的程序”，也不会写入 `.bak`。
 
-写入：修改后 400ms 防抖（日记 900ms）→ 先 `File.Copy` 把上一份好文件留作 `.bak` → 再原地覆盖 `tasks.json` 并 `Flush(true)`；收起面板 / 退出前同步落盘；失败自动重试 5 次，仍失败则每 3 秒重试并在面板提示。
+写入：修改后 400ms 防抖（笔记 900ms）→ 先 `File.Copy` 把上一份好文件留作 `.bak` → 再原地覆盖 `tasks.json` 并 `Flush(true)`；收起面板 / 退出前同步落盘；失败自动重试 5 次，仍失败则每 3 秒重试并在面板提示。
 
 > 没有用 `File.Replace`：在启用 EFS 加密的目录（部分机器的 `AppData\Local`）上 `ReplaceFile` 会稳定报 `ERROR_UNABLE_TO_REMOVE_REPLACED`。当前策略在“写一半崩溃”时同样由 `Load` 从 `.bak` 恢复，崩溃安全性等价。
 
@@ -169,7 +171,7 @@ $env:DOTNET_ROOT = "$env:USERPROFILE\.dotnet"
 - 便携包：`dist\TodayPanel-1.1.0-win-x64.zip`（约 62MB，解压后双击 `TodayPanel.exe`）
 - 安装包：`dist\TodayPanel-1.1.0-Setup.exe`（自包含；默认安装到 `%LOCALAPPDATA%\Programs\TodayPanel`，安装位置可手动编辑或点“浏览…”选择空文件夹 / 已有安装目录；点“安装”前会弹出“生日快乐”确认弹窗；创建桌面/开始菜单快捷方式；若旧版 `Desktop\TodayPanel-1.0.0-win-x64` 存在可勾选删除；源码在 `tools\installer\`，用 `tools\build-installer.ps1` 重建）
 
-首次运行会在托盘出现图标、在 `%LOCALAPPDATA%\TodayPanel\` 生成 `settings.json`；旧版数据首次修改保存时迁移到 v3，并按来源保留 `tasks.json.v1.bak` 或 `tasks.json.v2.bak`。
+首次运行会在托盘出现图标、在 `%LOCALAPPDATA%\TodayPanel\` 生成 `settings.json`；旧版数据首次修改保存时迁移到 v4，并按来源保留 `tasks.json.v1.bak` 、`tasks.json.v2.bak` 或 `tasks.json.v3.bak`。
 
 > `tools/` 下是开发辅助脚本：`gen-icon.ps1` 生成图标、`install-dotnet.ps1` 安装用户级 .NET 8 SDK、`test-lib.ps1` 是 E2E 输入模拟/截图测试库（PowerShell 5.1 对无 BOM 的 UTF-8 脚本按 ANSI 解析，含中文的脚本请保存为 UTF-8 with BOM）。
 
@@ -179,10 +181,10 @@ $env:DOTNET_ROOT = "$env:USERPROFILE\.dotnet"
 App.xaml(.cs)            启动、单实例、消息窗口、托盘与热区装配、锁屏/唤醒复位
 Models/TaskItem.cs       任务模型（id / date / time / title / state / createdAt / order）
 Models/MonthGoal.cs      月目标条目（id / text / done / createdAt）
-Services/                TaskStore（存储 v3、迁移与恢复）、SystemTheme、AppSettings、AutoStart、Diag
+Services/                TaskStore（存储 v4、迁移与恢复）、SystemTheme、AppSettings、AutoStart、Diag
 Native/                  MouseHook(WH_MOUSE_LL)、FullscreenWatcher、TrayIcon、Acrylic、P/Invoke
 Core/HotZoneController   热区状态机（计时 / 位移重置 / 冷却 / 手动收起需离开重入 / 角落容差 / 复位）
 UI/PanelWindow          面板壳、今日层（拖动排序/撤销/日记）、详细层、键盘流、焦点归还、动画
 UI/ProgressArcWindow    独立轻量进度弧层
-UI/Views/               WeekView / MonthView（含本月目标）/ YearView
+UI/Views/               DayView（日和周）/ NotesView / MonthView（含本月目标）/ YearView
 ```
