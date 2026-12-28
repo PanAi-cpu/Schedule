@@ -1,5 +1,7 @@
 # 交接说明（给接手的新智能体）
 
+> 正式版 1.2.0 已沿用 preview.4 的主程序交互。安装向导采用独立绘制的山景和生日卡片。构建步骤见 README，使用干净的发布目录，不打包 Try-Preview.cmd。
+
 > 1.2 preview.4 支持热区左键三击（650ms，点击透传）。DayView 共用日和周时间轴，支持跨列改期。NotesView 负责今日、日、周的双输入区，Ctrl+M 直达备忘录。schema v4 保留 diary，notes 收录 memo、journal、weekMemo，周键取周一。用 Try-Preview.cmd 隔离到 Preview4。解压包已实测跨列改期、缩放时长、跨年切周。
 
 > 1.2 preview.3：DayView 使用开始/结束时间块，空白拖选新建、卡片单击选中/双击编辑、拖动保留时长、底边缩放。15 分钟吸附，原位淡影+目标预览，140ms 落位和 120ms 编辑浮层淡入，系统关闭动画时停用。边缘滚动 timer 只在手势中运行。schema v3 新增 durationMinutes；v1/v2 默认 30 分钟并钳制到当天结束，保存前按来源版本备份。已实测拖选 10:00–11:00、平移到 11:00–12:00、拉长至 12:30、编辑 11:15–12:45、Esc 撤销拖动、重启读回、v2.bak、深浅色、隐藏 3 秒 CPU 增量 0ms。
@@ -17,9 +19,9 @@
 空闲 0 CPU、纯本地存储（单进程 WPF，无任何第三方依赖）。
 
 - 项目根目录：`E:\Pan Ai\Desktop\日程表软件`（git 仓库，远程 `origin git@github.com:PanAi-cpu/Schedule.git`）
-- 源码：C# / .NET 8 (`net8.0-windows`) / WPF，单工程 `TodayPanel.csproj`（Version 1.1.0）
-- 产物：`dist\TodayPanel-1.1.0-win-x64.zip`（便携，解压双击 `TodayPanel.exe`）；`dist\TodayPanel-1.1.0-Setup.exe`（安装包）
-- 数据目录：`%LOCALAPPDATA%\TodayPanel\`（用户真实数据为 v1，首次运行 1.1.0 会自动迁移到 v2 并保留 `tasks.json.v1.bak`）
+- 源码：C# / .NET 8 (`net8.0-windows`) / WPF，单工程 `TodayPanel.csproj`（Version 1.2.0）
+- 产物：`dist\TodayPanel-1.2.0-win-x64.zip`（便携，解压双击 `TodayPanel.exe`）；`dist\TodayPanel-1.2.0-Setup.exe`（安装包）
+- 数据目录：`%LOCALAPPDATA%\TodayPanel\`（当前 schema v4，旧版首次保存前备份）
 
 ## 1. 环境与构建（必读，有坑）
 
@@ -147,9 +149,9 @@ UI/Views/YearView.cs     年视图；ClearContent() 收起时释放视觉
 
 ## 7. 分发
 
-- 便携包 `dist\TodayPanel-1.1.0-win-x64.zip`：publish 目录打包，含顶层目录 `TodayPanel-1.1.0-win-x64\`。
-- 安装包 `dist\TodayPanel-1.1.0-Setup.exe`：自包含 WinForms 安装器，内嵌 payload zip；源码在 `tools\installer\`（`TodayPanelSetup.csproj` + UTF-8 BOM 的 `Program.cs` + `app.ico`），用 `tools\build-installer.ps1`（纯 ASCII，先生成 `payload.zip` 再发布单文件）重建。
+- 便携包 `dist\TodayPanel-1.2.0-win-x64.zip`：从独立正式发布目录打包，含顶层目录 `TodayPanel-1.2.0-win-x64\`。
+- 安装包 `dist\TodayPanel-1.2.0-Setup.exe`：自包含 WinForms 安装器，内嵌 payload zip；源码在 `tools\installer\`（`TodayPanelSetup.csproj` + `Program.cs` + `Wizard.cs` + `app.ico`），用 `tools\build-installer.ps1`（纯 ASCII，先生成 `payload.zip` 再发布单文件）重建。
   - 默认安装到 `%LOCALAPPDATA%\Programs\TodayPanel`（无需管理员），安装位置文本框可编辑，也可点“浏览…”选空文件夹 / 已有安装目录（非空且不是已有安装目录会被拒绝）；
-  - 点“安装”前弹出“生日快乐”确认弹窗（确定继续 / 取消返回）；“取消”按钮与 Esc 正常关闭窗口；
-  - 安装：结束旧进程、解压、创建桌面/开始菜单快捷方式，可选删除旧版 `Desktop\TodayPanel-1.0.0-win-x64` 与安装后启动；
+  - 点“安装”后弹出“生日快乐”确认弹窗（开始安装 / 返回）；“取消”按钮与 Esc 正常关闭窗口；
+  - 安装前提示退出正在使用的目标版本。安装只覆盖包中同名文件，不再结束旧进程或清空目录。可选桌面和开始菜单快捷方式，完成页可启动程序。
   - `TP_SETUP_SANDBOX=<dir>` 做无副作用解压验证（不结束进程、不建快捷方式、不删旧版、不启动）。

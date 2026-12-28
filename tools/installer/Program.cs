@@ -1,23 +1,19 @@
 ﻿using System.Diagnostics;
 using System.IO.Compression;
 using System.Reflection;
-using System.Text;
 using System.Windows.Forms;
 
 namespace TodayPanelSetup;
 
 static class Program
 {
-    public const string AppVersion = "1.1.0";
+    public static readonly string AppVersion = typeof(Program).Assembly.GetName().Version!.ToString(3);
     public const string AppName = "今日日程";
     public const string ExeName = "TodayPanel.exe";
     const string PayloadResource = "payload.zip";
 
     public static string DefaultInstallDir => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "TodayPanel");
-
-    public static string OldDesktopDir => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "TodayPanel-1.0.0-win-x64");
 
     [STAThread]
     static int Main()
@@ -32,7 +28,7 @@ static class Program
         {
             try
             {
-                Install(sandbox, out _);
+                Install(sandbox);
                 return 0;
             }
             catch (Exception ex)
@@ -46,44 +42,26 @@ static class Program
         return 0;
     }
 
-    public static void Install(string installDir, out string report)
+    public static void Install(string installDir, IProgress<int>? progress = null)
     {
-        var sb = new StringBuilder();
-        foreach (var p in Process.GetProcessesByName("TodayPanel"))
-        {
-            try
-            {
-                p.Kill();
-                p.WaitForExit(3000);
-                sb.AppendLine("已关闭运行中的 TodayPanel (PID " + p.Id + ")");
-            }
-            catch
-            {
-                // 忽略关不掉的进程，后面解压会报错提示
-            }
-        }
-
+        using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(PayloadResource)
+            ?? throw new InvalidOperationException("安装包缺少程序载荷");
+        using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
+        if (archive.GetEntry(ExeName) == null) throw new InvalidOperationException("安装包缺少主程序");
         Directory.CreateDirectory(installDir);
-        foreach (var f in Directory.GetFiles(installDir))
+        int done = 0;
+        foreach (var entry in archive.Entries)
         {
-            try { File.Delete(f); } catch { }
+            if (entry.Name.Length != 0)
+            {
+                string path = Path.GetFullPath(Path.Combine(installDir, entry.FullName));
+                if (Path.GetRelativePath(installDir, path).StartsWith("..") || Path.IsPathRooted(entry.FullName))
+                    throw new InvalidDataException("安装包路径无效");
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                entry.ExtractToFile(path, overwrite: true);
+            }
+            progress?.Report(++done * 100 / archive.Entries.Count);
         }
-        foreach (var d in Directory.GetDirectories(installDir))
-        {
-            try { Directory.Delete(d, true); } catch { }
-        }
-
-        using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(PayloadResource)
-            ?? throw new InvalidOperationException("安装包缺少程序载荷"))
-        using (var archive = new ZipArchive(stream, ZipArchiveMode.Read))
-        {
-            archive.ExtractToDirectory(installDir, overwriteFiles: true);
-        }
-
-        if (!File.Exists(Path.Combine(installDir, ExeName)))
-            throw new InvalidOperationException("解压后未找到 " + ExeName);
-        sb.AppendLine("已安装到 " + installDir);
-        report = sb.ToString();
     }
 
     public static void CreateShortcut(string lnkPath, string target, string workingDir)
@@ -98,25 +76,10 @@ static class Program
         sc.Save();
     }
 
-    public static string? TryRemoveOldVersion()
-    {
-        if (!Directory.Exists(OldDesktopDir)) return null;
-        if (!File.Exists(Path.Combine(OldDesktopDir, ExeName))) return null;
-        try
-        {
-            Directory.Delete(OldDesktopDir, true);
-            return "已删除旧版文件夹：" + OldDesktopDir;
-        }
-        catch (Exception ex)
-        {
-            return "旧版文件夹删除失败（可手动删除）：" + ex.Message;
-        }
-    }
-
     public static bool IsSafeInstallDir(string dir, out string? error)
     {
         error = null;
-        if (string.IsNullOrWhiteSpace(dir) || !Path.IsPathRooted(dir))
+        if (string.IsNullOrWhiteSpace(dir) || !Path.IsPathFullyQualified(dir))
         {
             error = "请填写完整的安装路径。";
             return false;
@@ -149,106 +112,51 @@ static class Program
 sealed class SetupForm : Form
 {
     readonly TextBox _dir = new();
-    readonly Button _browse = new();
+    readonly Button _browse = Wizard.Action("浏览…", 698, 126, 86);
     readonly CheckBox _desktop = new();
     readonly CheckBox _startMenu = new();
     readonly CheckBox _start = new();
-    readonly CheckBox _removeOld = new();
-    readonly Label _status = new();
-    readonly Button _install = new();
-    readonly Button _cancel = new();
-    readonly bool _hasOld;
+    readonly Label _status = Wizard.Caption("日程和笔记保存在本机，升级时会保留。", 280, 69, 9.5f);
+    readonly Button _install = Wizard.Action("安装", 658, 352, 126, true);
+    readonly Button _cancel = Wizard.Action("取消", 550, 352, 96);
+    readonly ProgressBar _progress = new() { Bounds = new Rectangle(284, 327, 500, 5), Visible = false };
+    readonly Label _heading = Wizard.Caption("安装今日日程", 277, 26, 18, true);
     bool _busy;
 
     public SetupForm()
     {
-        Text = Program.AppName + " " + Program.AppVersion + " 安装程序";
-        ClientSize = new Size(540, 368);
-        FormBorderStyle = FormBorderStyle.FixedSingle;
-        MaximizeBox = false;
-        StartPosition = FormStartPosition.CenterScreen;
-        Font = new Font("Microsoft YaHei UI", 9.5f);
-        BackColor = Color.White;
-
-        var title = new Label
-        {
-            Text = Program.AppName + " " + Program.AppVersion,
-            Font = new Font("Microsoft YaHei UI", 15f, FontStyle.Bold),
-            Location = new Point(24, 18),
-            AutoSize = true,
-        };
-        Controls.Add(title);
-
-        var desc = new Label
-        {
-            Text = "安装位置（无需管理员权限；旧版数据会自动保留并升级）：",
-            Location = new Point(24, 62),
-            AutoSize = true,
-            ForeColor = Color.DimGray,
-        };
-        Controls.Add(desc);
-
+        Wizard.Prepare(this, Program.AppName + "  ·  安装向导", 822, 420);
         _dir.Text = Program.DefaultInstallDir;
-        _dir.Location = new Point(24, 86);
-        _dir.Width = 400;
-        Controls.Add(_dir);
-
-        _browse.Text = "浏览…";
-        _browse.Location = new Point(432, 84);
-        _browse.Size = new Size(84, 27);
+        _dir.AccessibleName = "安装位置";
+        _dir.BorderStyle = BorderStyle.None;
+        _dir.Font = new Font("Segoe UI", 9f);
+        _dir.SetBounds(8, 9, 386, 22);
+        _dir.TabIndex = 0;
+        var field = new Panel { Bounds = new Rectangle(284, 126, 404, 36), BorderStyle = BorderStyle.FixedSingle };
+        field.Controls.Add(_dir);
         _browse.Click += (_, _) => BrowseFolder();
-        Controls.Add(_browse);
-
-        _desktop.Text = "创建桌面快捷方式";
-        _desktop.Checked = true;
-        _desktop.Location = new Point(24, 128);
-        _desktop.Width = 492;
-        Controls.Add(_desktop);
-
-        _startMenu.Text = "创建开始菜单快捷方式";
-        _startMenu.Checked = true;
-        _startMenu.Location = new Point(24, 156);
-        _startMenu.Width = 492;
-        Controls.Add(_startMenu);
-
-        _start.Text = "安装完成后立即启动";
-        _start.Checked = true;
-        _start.Location = new Point(24, 184);
-        _start.Width = 492;
-        Controls.Add(_start);
-
-        _hasOld = Directory.Exists(Program.OldDesktopDir) && File.Exists(Path.Combine(Program.OldDesktopDir, Program.ExeName));
-        _removeOld.Text = "删除旧版文件夹（桌面\\TodayPanel-1.0.0-win-x64）";
-        _removeOld.Checked = _hasOld;
-        _removeOld.Location = new Point(24, 212);
-        _removeOld.Width = 492;
-        _removeOld.Visible = _hasOld;
-        Controls.Add(_removeOld);
-
-        _status.Location = new Point(24, 246);
-        _status.Size = new Size(492, 48);
-        _status.ForeColor = Color.DimGray;
-        _status.Text = "将关闭正在运行的旧版进程并覆盖安装程序文件，不会删除您的任务、日记与目标数据。";
-        Controls.Add(_status);
-
-        _install.Text = "安装";
-        _install.Location = new Point(318, 316);
-        _install.Size = new Size(98, 34);
-        _install.Click += (_, _) => StartInstall();
-        Controls.Add(_install);
-
-        _cancel.Text = "取消";
-        _cancel.Location = new Point(426, 316);
-        _cancel.Size = new Size(90, 34);
+        void Option(CheckBox box, string title, int y)
+        {
+            box.Text = title;
+            box.Checked = true;
+            box.AutoSize = true;
+            box.Location = new Point(285, y);
+        }
+        Option(_desktop, "创建桌面快捷方式", 219);
+        Option(_startMenu, "添加到开始菜单", 252);
+        Option(_start, "在完成页显示“立即启动”", 285);
+        Controls.AddRange([new Landscape(246, 420, true), _heading, _status,
+            Wizard.Caption("安装位置", 280, 101, 10, true), field, _browse,
+            Wizard.Caption("安装选项", 280, 185, 10, true), _desktop, _startMenu, _start,
+            new Panel { Bounds = new Rectangle(284, 329, 500, 1), BackColor = Color.FromArgb(224, 234, 236) },
+            _progress, _install, _cancel]);
+        _progress.BringToFront();
+        _install.Click += StartInstall;
         _cancel.Click += (_, _) => Close();
-        Controls.Add(_cancel);
-
+        ActiveControl = _install;
         AcceptButton = _install;
         CancelButton = _cancel;
-        FormClosing += (_, e) =>
-        {
-            if (_busy) e.Cancel = true;
-        };
+        FormClosing += (_, e) => e.Cancel = _busy;
     }
 
     void BrowseFolder()
@@ -277,95 +185,82 @@ sealed class SetupForm : Form
             _dir.Text = dlg.SelectedPath;
     }
 
-    void StartInstall()
+    async void StartInstall(object? sender, EventArgs e)
     {
-        string raw = _dir.Text.Trim();
-        if (!Program.IsSafeInstallDir(raw, out string? err))
+        if (_busy) return;
+        try
         {
-            MessageBox.Show(this, err, Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return;
-        }
-        string installDir;
-        try { installDir = Path.GetFullPath(raw); }
-        catch
-        {
-            MessageBox.Show(this, "安装位置无效，请重新选择。", Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return;
-        }
-
-        // 安装前的小彩蛋
-        var ok = MessageBox.Show(this, "生日快乐！\n\n点击“确定”开始安装。", Program.AppName, MessageBoxButtons.OKCancel, MessageBoxIcon.Information);
-        if (ok != DialogResult.OK) return;
-
-        _busy = true;
-        _install.Enabled = false;
-        _cancel.Enabled = false;
-        _dir.Enabled = false;
-        _browse.Enabled = false;
-        _desktop.Enabled = _startMenu.Enabled = _start.Enabled = _removeOld.Enabled = false;
-        _status.Text = "正在安装，请稍候…";
-        bool desktop = _desktop.Checked, startMenu = _startMenu.Checked, startApp = _start.Checked, removeOld = _removeOld.Checked;
-
-        Task.Run(() =>
-        {
+            string raw = _dir.Text.Trim();
+            if (!Program.IsSafeInstallDir(raw, out var error))
+            {
+                MessageBox.Show(this, error, Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                _dir.Focus();
+                return;
+            }
+            string dir = Path.GetFullPath(raw);
+            if (Process.GetProcessesByName("TodayPanel").Any(p =>
+                _start.Checked || string.Equals(p.MainModule?.FileName, Path.Combine(dir, Program.ExeName), StringComparison.OrdinalIgnoreCase)))
+            {
+                MessageBox.Show(this, "请先从托盘退出正在运行的今日日程，再点击安装。", Program.AppName);
+                return;
+            }
+            if (!Wizard.Confirm(this)) return;
+            _busy = true;
+            _install.Enabled = _cancel.Enabled = _dir.Enabled = _browse.Enabled = false;
+            _desktop.Enabled = _startMenu.Enabled = _start.Enabled = false;
+            _status.Text = "正在写入程序文件…";
+            _progress.Value = 0;
+            _progress.Visible = true;
+            var progress = new Progress<int>(value => { if (_busy) _progress.Value = value; });
+            await Task.Run(() => Program.Install(dir, progress));
+            string exe = Path.Combine(dir, Program.ExeName);
             try
             {
-                Program.Install(installDir, out string report);
-                BeginInvoke(new Action(() =>
+                foreach (var (option, folder) in new[] {
+                    (_desktop, Environment.SpecialFolder.DesktopDirectory),
+                    (_startMenu, Environment.SpecialFolder.Programs) })
                 {
-                    var sb = new StringBuilder(report);
-                    string exePath = Path.Combine(installDir, Program.ExeName);
-                    try
-                    {
-                        if (desktop)
-                        {
-                            Program.CreateShortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), Program.AppName + ".lnk"), exePath, installDir);
-                            sb.AppendLine("已创建桌面快捷方式");
-                        }
-                        if (startMenu)
-                        {
-                            Program.CreateShortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), Program.AppName + ".lnk"), exePath, installDir);
-                            sb.AppendLine("已创建开始菜单快捷方式");
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        sb.AppendLine("创建快捷方式失败：" + ex.Message);
-                    }
-                    if (removeOld)
-                    {
-                        var r = Program.TryRemoveOldVersion();
-                        if (r != null) sb.AppendLine(r);
-                    }
-                    sb.AppendLine("安装完成。");
-                    _status.Text = "安装完成";
-                    _busy = false;
-                    MessageBox.Show(this, sb.ToString(), Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    if (startApp)
-                    {
-                        try
-                        {
-                            Process.Start(new ProcessStartInfo(exePath) { UseShellExecute = true, WorkingDirectory = installDir });
-                        }
-                        catch { }
-                    }
-                    Close();
-                }));
+                    if (option.Checked)
+                        Program.CreateShortcut(Path.Combine(Environment.GetFolderPath(folder), Program.AppName + ".lnk"), exe, dir);
+                }
             }
             catch (Exception ex)
             {
-                BeginInvoke(new Action(() =>
-                {
-                    _busy = false;
-                    _status.Text = "安装失败：" + ex.Message;
-                    _install.Enabled = true;
-                    _cancel.Enabled = true;
-                    _dir.Enabled = true;
-                    _browse.Enabled = true;
-                    _desktop.Enabled = _startMenu.Enabled = _start.Enabled = _removeOld.Enabled = true;
-                    MessageBox.Show(this, ex.Message, "安装失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                }));
+                MessageBox.Show(this, ex.Message, "已安装，但快捷方式创建失败");
             }
-        });
+            _busy = false;
+            foreach (Control c in Controls)
+                c.Visible = c is Landscape || c == _heading || c == _status || c == _install || c == _cancel;
+            _heading.Text = "安装完成";
+            _status.Text = "今日日程已准备就绪。";
+            var tips = Wizard.Caption("在主屏左上角停留两秒，或快速点击三次，打开面板。\n\n按 Ctrl + M，随时记下待办步骤。", 0, 0, 10);
+            tips.Location = _dir.Parent!.Location;
+            Controls.Add(tips);
+            _install.Enabled = _cancel.Enabled = true;
+            _cancel.Visible = _start.Checked;
+            _cancel.Text = "关闭";
+            _install.Text = _start.Checked ? "立即启动" : "完成";
+            _install.Click -= StartInstall;
+            _install.Click += (_, _) =>
+            {
+                if (_start.Checked)
+                {
+                    try { Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = dir }); }
+                    catch (Exception ex) { MessageBox.Show(this, ex.Message, "启动失败"); }
+                }
+                Close();
+            };
+            if (!_start.Checked) CancelButton = _install;
+            _install.Focus();
+        }
+        catch (Exception ex)
+        {
+            _busy = false;
+            _progress.Visible = false;
+            _status.Text = "请检查安装位置，退出旧版后重试。";
+            _install.Enabled = _cancel.Enabled = _dir.Enabled = _browse.Enabled = true;
+            _desktop.Enabled = _startMenu.Enabled = _start.Enabled = true;
+            MessageBox.Show(this, ex.Message, "安装失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 }
