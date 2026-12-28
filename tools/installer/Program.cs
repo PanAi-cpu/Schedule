@@ -145,7 +145,7 @@ sealed class SetupForm : Form
         Option(_desktop, "创建桌面快捷方式", 219);
         Option(_startMenu, "添加到开始菜单", 252);
         Option(_start, "在完成页显示“立即启动”", 285);
-        Controls.AddRange([new Landscape(246, 420, true), _heading, _status,
+        Controls.AddRange([new Landscape(246, 420), _heading, _status,
             Wizard.Caption("安装位置", 280, 101, 10, true), field, _browse,
             Wizard.Caption("安装选项", 280, 185, 10, true), _desktop, _startMenu, _start,
             new Panel { Bounds = new Rectangle(284, 329, 500, 1), BackColor = Color.FromArgb(224, 234, 236) },
@@ -204,7 +204,6 @@ sealed class SetupForm : Form
                 MessageBox.Show(this, "请先从托盘退出正在运行的今日日程，再点击安装。", Program.AppName);
                 return;
             }
-            if (!Wizard.Confirm(this)) return;
             _busy = true;
             _install.Enabled = _cancel.Enabled = _dir.Enabled = _browse.Enabled = false;
             _desktop.Enabled = _startMenu.Enabled = _start.Enabled = false;

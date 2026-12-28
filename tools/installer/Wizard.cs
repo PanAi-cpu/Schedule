@@ -43,34 +43,12 @@ static class Wizard
         button.FlatAppearance.MouseOverBackColor = primary ? Color.FromArgb(9, 86, 87) : Color.Honeydew;
         return button;
     }
-
-    public static bool Confirm(Form owner)
-    {
-        using var card = new Form();
-        Prepare(card, Program.AppName, 436, 232);
-        card.StartPosition = FormStartPosition.CenterParent;
-        card.ShowInTaskbar = card.MinimizeBox = false;
-        var back = Action("返回", 184, 164, 86);
-        var next = Action("开始安装", 280, 164, 124, true);
-        next.DialogResult = DialogResult.OK;
-        back.DialogResult = DialogResult.Cancel;
-        card.Controls.AddRange([new Landscape(144, 232, false),
-            Caption("生日快乐！", 175, 32, 20, true),
-            Caption("愿新的一岁，有忙碌的充实，", 178, 88, 10),
-            Caption("也有留给自己的好时光。", 178, 113, 10), next, back]);
-        card.AcceptButton = next;
-        card.CancelButton = back;
-        return card.ShowDialog(owner) == DialogResult.OK;
-    }
 }
 
 sealed class Landscape : Control
 {
-    readonly bool _title;
-
-    public Landscape(int width, int height, bool title)
+    public Landscape(int width, int height)
     {
-        _title = title;
         Size = new Size(width, height);
         DoubleBuffered = true;
         TabStop = false;
@@ -120,7 +98,6 @@ sealed class Landscape : Control
                 Ridge(0x092f3d, new(x-w,b), new(x,b-h/2), new(x+w,b), new(x+w,420), new(x-w,420));
             }
         }
-        if (!_title) return;
         using var name = new Font("Microsoft YaHei UI", 30, FontStyle.Bold, GraphicsUnit.Pixel);
         using var small = new Font("Segoe UI", 13, FontStyle.Bold, GraphicsUnit.Pixel);
         g.DrawString("T O D A Y   /   P A N E L", small, Brushes.White, 28, 37);

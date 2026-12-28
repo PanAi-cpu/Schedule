@@ -2,7 +2,7 @@ param([Parameter(Mandatory=$true)][string]$OutPath)
 # Generates a multi-size PNG-compressed .ico (app + tray icon). ASCII only for Windows PowerShell 5.1.
 Add-Type -AssemblyName System.Drawing
 
-$sizes = 16, 20, 24, 32, 40, 48, 64, 256
+$sizes = 16, 20, 24, 32, 40, 48, 64, 96, 128, 256
 
 function New-IconPng([int]$s) {
     $bmp = New-Object System.Drawing.Bitmap($s, $s)
@@ -22,18 +22,23 @@ function New-IconPng([int]$s) {
     $path.CloseFigure()
 
     $rect = New-Object System.Drawing.RectangleF(0, 0, $w, $w)
-    $c1 = [System.Drawing.Color]::FromArgb(255, 0x4F, 0x7D, 0xFF)
-    $c2 = [System.Drawing.Color]::FromArgb(255, 0x6B, 0x52, 0xF0)
-    $brush = New-Object System.Drawing.Drawing2D.LinearGradientBrush($rect, $c1, $c2, 45.0)
+    $c1 = [System.Drawing.Color]::FromArgb(255, 0x0C, 0xA9, 0xBF)
+    $c2 = [System.Drawing.Color]::FromArgb(255, 0x0A, 0x27, 0x66)
+    $brush = New-Object System.Drawing.Drawing2D.LinearGradientBrush($rect, $c1, $c2, 55.0)
     $g.FillPath($brush, $path)
 
     $cx = [float]($s * 0.5); $cy = [float]($s * 0.5)
-    $rad = [float]($s * 0.29)
-    $penW = [float][Math]::Max(1.3, $s * 0.085)
+    $rad = [float]($s * 0.30)
+    $penW = [float][Math]::Max(1.3, $s * 0.075)
     $pen = New-Object System.Drawing.Pen([System.Drawing.Color]::White, $penW)
     $pen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
     $pen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
-    $g.DrawEllipse($pen, [float]($cx - $rad), [float]($cy - $rad), [float]($rad * 2), [float]($rad * 2))
+    # A single ice-blue marker at two o'clock stays legible at tray size.
+    $g.DrawArc($pen, [float]($cx - $rad), [float]($cy - $rad), [float]($rad * 2), [float]($rad * 2), [float](-10), [float]290)
+    $ice = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 0x85, 0xF8, 0xFF))
+    $dot = [float]($s * 0.066)
+    $g.FillEllipse($ice, [float]($cx + $rad * 0.707 - $dot), [float]($cy - $rad * 0.707 - $dot), [float](2 * $dot), [float](2 * $dot))
+    $ice.Dispose()
 
     # minute hand to 12 o'clock, hour hand towards 4 o'clock
     $g.DrawLine($pen, $cx, $cy, $cx, [float]($cy - $rad * 0.62))
@@ -42,6 +47,7 @@ function New-IconPng([int]$s) {
     $hy = [float]($cy - [Math]::Cos($a) * $rad * 0.45)
     $g.DrawLine($pen, $cx, $cy, $hx, $hy)
 
+    $pen.Dispose(); $brush.Dispose(); $path.Dispose()
     $g.Dispose()
     $ms = New-Object System.IO.MemoryStream
     $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)

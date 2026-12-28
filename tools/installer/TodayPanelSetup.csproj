@@ -8,7 +8,7 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>TodayPanel-Setup</AssemblyName>
     <RootNamespace>TodayPanelSetup</RootNamespace>
-    <Version>1.2.0</Version>
+    <Version>1.2.1</Version>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>

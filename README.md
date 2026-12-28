@@ -1,6 +1,6 @@
 # 今日日程（TodayPanel）
 
-正式版 **1.2.0**。安装前先从托盘退出旧版。正式版使用原有的本机数据，首次保存升级为 v4，旧版无法编辑升级后的文件。Preview4 试用记录保留在单独的目录中，不会自动合并。
+正式版 **1.2.1**。安装前先从托盘退出旧版。正式版使用原有的本机数据，首次保存升级为 v4，旧版无法编辑升级后的文件。Preview4 试用记录保留在单独的目录中，不会自动合并。
 
 一个零视觉常驻、停留唤起、失焦即收的今日日程下拉面板（Windows 11，单进程，本地存储，不联网）。
 
@@ -55,7 +55,7 @@
 
 ### 详细层（同窗口内，宽度 720）
 
-1.2.0 默认打开**单日时间轴**，也可从今日层底部“时间轴”进入。交互参考 [Outlook 日历创建日程](https://support.microsoft.com/en-us/outlook/create-modify-or-delete-a-meeting-request-or-appointment-in-outlook-com) 和 [日历时间刻度](https://support.microsoft.com/en-us/outlook/calendar/change-the-calendar-time-scale-in-outlook)。
+1.2.1 默认打开**单日时间轴**，也可从今日层底部“时间轴”进入。交互参考 [Outlook 日历创建日程](https://support.microsoft.com/en-us/outlook/create-modify-or-delete-a-meeting-request-or-appointment-in-outlook-com) 和 [日历时间刻度](https://support.microsoft.com/en-us/outlook/calendar/change-the-calendar-time-scale-in-outlook)。
 
 - 空白处点击新建 30 分钟日程，或拖出一个时间段再输入标题；卡片高度表示真实时长。
 - 单击卡片选中，双击或 Enter 打开浮动编辑框；开始、结束时间可直接输入，结束最晚 24:00，暂不支持跨天。
@@ -164,13 +164,13 @@ $env:DOTNET_ROOT = "$env:USERPROFILE\.dotnet"
 & "$env:USERPROFILE\.dotnet\dotnet.exe" run -c Debug
 
 # 发布（自包含单目录，可直接拷走运行，不依赖本机 .NET）
-& "$env:USERPROFILE\.dotnet\dotnet.exe" publish -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true -p:DebugType=None -o bin/official/TodayPanel-1.2.0-win-x64
-.\tools\build-installer.ps1 -PublishDirectory bin/official/TodayPanel-1.2.0-win-x64
+& "$env:USERPROFILE\.dotnet\dotnet.exe" publish -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true -p:DebugType=None -o bin/official/TodayPanel-1.2.1-win-x64
+.\tools\build-installer.ps1 -PublishDirectory bin/official/TodayPanel-1.2.1-win-x64
 ```
 
 发布产物：
-- 便携包：`dist\TodayPanel-1.2.0-win-x64.zip`（约 64MB，解压后双击 `TodayPanel.exe`）
-- [安装包](dist/TodayPanel-1.2.0-Setup.exe) 默认装到 `%LOCALAPPDATA%\Programs\TodayPanel`。可输入路径或浏览选择空文件夹、已有安装目录。选择快捷方式和启动选项后点“安装”，在“生日快乐”弹窗中点“开始安装”才会写入。点“返回”可继续修改，向导中点“取消”或按 Esc 可退出。写入期间请等待完成。只覆盖程序包同名文件，保留目录里的其他文件。
+- 便携包：`dist\TodayPanel-1.2.1-win-x64.zip`（约 64MB，解压后双击 `TodayPanel.exe`）
+- [安装包](dist/TodayPanel-1.2.1-Setup.exe) 默认装到 `%LOCALAPPDATA%\Programs\TodayPanel`。可输入路径或浏览选择空文件夹、已有安装目录。选择快捷方式和启动选项后点“安装”直接开始写入。安装前点“取消”或按 Esc 可退出。写入期间请等待完成。只覆盖程序包同名文件，保留目录里的其他文件。
 
 首次运行会在托盘出现图标、在 `%LOCALAPPDATA%\TodayPanel\` 生成 `settings.json`；旧版数据首次修改保存时迁移到 v4，并按来源保留 `tasks.json.v1.bak` 、`tasks.json.v2.bak` 或 `tasks.json.v3.bak`。
 
