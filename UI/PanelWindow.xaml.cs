@@ -81,7 +81,7 @@ public partial class PanelWindow : Window
     int _undoIndex;
     readonly DispatcherTimer _undoTimer;
 
-    readonly NotesView _todayNotes, _detailNotes;
+    readonly NotesView _todayNotes, _detailNotes, _meals;
 
     // 拖动排序
     Border? _pendingRow;
@@ -166,6 +166,11 @@ public partial class PanelWindow : Window
 
         _todayNotes = new NotesView(store, true);
         _detailNotes = new NotesView(store, false);
+        _meals = new NotesView(store, true, meals: true) { Visibility = Visibility.Collapsed };
+        _meals.Dismiss += () => ShowMeals(false);
+        _meals.Leave += FocusSelf;
+        _meals.LostKeyboardFocus += (_, _) => OnTextInputLostFocus();
+        TodayNotesHost.Children.Add(_meals);
         TodayNotesHost.Children.Add(_todayNotes);
         DetailNotesHost.Children.Add(_detailNotes);
         foreach (var notes in new[] { _todayNotes, _detailNotes })
@@ -396,6 +401,7 @@ public partial class PanelWindow : Window
         ClearUndo();
         ResetDragState();
         _month.ResetInput();
+        ShowMeals(false, false);
         LoadDiaryForViewDate();
         _awaitingReenter = false;
         _reenterTimer.Stop();
@@ -619,7 +625,7 @@ public partial class PanelWindow : Window
     // ======================= 今日层 =======================
 
     bool IsTyping => (_layer == Layer.Detail && _day.IsEditing) || QuickInput.IsKeyboardFocused
-        || _todayNotes.IsKeyboardFocusWithin || _detailNotes.IsKeyboardFocusWithin
+        || _meals.IsKeyboardFocusWithin || _todayNotes.IsKeyboardFocusWithin || _detailNotes.IsKeyboardFocusWithin
         || (_editBox != null && _editBox.IsKeyboardFocused)
         || (_layer == Layer.Detail && _month.IsTyping);
 
@@ -1751,10 +1757,18 @@ public partial class PanelWindow : Window
         if (e.Key == Key.ImeProcessed) return;   // 输入法组合键交给 IME
         if (e.Handled) return;
         bool timeline = _layer == Layer.Detail && _tab is DetailTab.Day or DetailTab.Week;
+        if (e.Key == Key.E && Keyboard.Modifiers == ModifierKeys.Control && _layer == Layer.Today &&
+            !IsDragging && _editingId == null)
+        {
+            e.Handled = true;
+            ShowMeals(_meals.Visibility != Visibility.Visible);
+            return;
+        }
         if (e.Key == Key.M && Keyboard.Modifiers == ModifierKeys.Control && !IsDragging &&
             (_layer == Layer.Today || timeline) && !_day.IsEditing && _editingId == null)
         {
             e.Handled = true;
+            if (!timeline) ShowMeals(false, false);
             (timeline ? _detailNotes : _todayNotes).FocusField(true);
             return;
         }
@@ -2021,7 +2035,7 @@ public partial class PanelWindow : Window
         else if (e.Key == Key.Tab)
         {
             e.Handled = true;
-            _todayNotes.FocusField();
+            (_meals.IsVisible ? _meals : _todayNotes).FocusField();
         }
     }
 
@@ -2047,5 +2061,25 @@ public partial class PanelWindow : Window
 
     // ======================= 日记 =======================
 
-    void LoadDiaryForViewDate() => _todayNotes.ShowPeriod(_viewDate, false);
+    void Meals_Click(object sender, RoutedEventArgs e)
+    {
+        if (!IsDragging && _editingId == null) ShowMeals(!_meals.IsVisible);
+    }
+
+    void ShowMeals(bool show, bool focus = true)
+    {
+        if (show) _meals.ShowPeriod(_viewDate, false);
+        _todayNotes.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+        _meals.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        MealsButton.Content = show ? "返回" : "三餐";
+        if (!focus) return;
+        if (show) _meals.FocusField();
+        else FocusSelf();
+    }
+
+    void LoadDiaryForViewDate()
+    {
+        _todayNotes.ShowPeriod(_viewDate, false);
+        if (_meals.Visibility == Visibility.Visible) _meals.ShowPeriod(_viewDate, false);
+    }
 }

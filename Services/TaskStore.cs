@@ -18,7 +18,7 @@ namespace TodayPanel.Services;
 /// </summary>
 public sealed class TaskStore
 {
-    public const int SchemaVersion = 4;
+    public const int SchemaVersion = 5;
     const int SaveDebounceMs = 400;
     const int DiaryDebounceMs = 900;
     const int MaxDiaryLength = 20000;
@@ -293,9 +293,9 @@ public sealed class TaskStore
             foreach (var (key, value) in model.Notes)
             {
                 var parts = key.Split('/');
-                if (parts.Length != 2 || parts[0] is not ("memo" or "journal" or "weekMemo")
+                if (parts.Length != 2 || parts[0] is not ("memo" or "journal" or "weekMemo" or "breakfast" or "lunch" or "dinner")
                     || !DateOnly.TryParseExact(parts[1], "yyyy-MM-dd", out var date)
-                    || (parts[0] != "memo" && date.DayOfWeek != DayOfWeek.Monday)
+                    || ((parts[0] is "journal" or "weekMemo") && date.DayOfWeek != DayOfWeek.Monday)
                     || value.ValueKind != JsonValueKind.String)
                 {
                     dropped++;
@@ -489,7 +489,20 @@ public sealed class TaskStore
     {
         if (_readOnly) return;
         if (!week && !memo) { SetDiary(date, text); return; }
-        var key = NoteKey(date, week, memo);
+        SetNoteValue(NoteKey(date, week, memo), text);
+    }
+
+    static readonly string[] MealKeys = ["breakfast", "lunch", "dinner"];
+
+    public string GetMeal(DateOnly date, int index) =>
+        _notes.GetValueOrDefault($"{MealKeys[index]}/{date:yyyy-MM-dd}", "");
+
+    public void SetMeal(DateOnly date, int index, string text) =>
+        SetNoteValue($"{MealKeys[index]}/{date:yyyy-MM-dd}", text);
+
+    void SetNoteValue(string key, string text)
+    {
+        if (_readOnly) return;
         if (string.IsNullOrWhiteSpace(text)) _notes.Remove(key);
         else _notes[key] = text[..Math.Min(text.Length, MaxDiaryLength)];
         MarkDirty(notify: false, delay: DiaryDebounceMs);
