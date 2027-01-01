@@ -1,0 +1,12 @@
+今日日程（TodayPanel）
+Copyright © 2026–2027 PanAi-cpu. 保留所有权利。
+
+本声明适用于 PanAi-cpu 享有著作权的原创代码、界面图形和文档。
+本声明不授予额外的开源许可，不限制法律、平台条款或其他有效许可已赋予的权利。
+项目及授权联系渠道：https://github.com/PanAi-cpu/Schedule
+
+第三方组件
+各组件的权利归原权利人所有，相关许可独立适用。
+Windows 自包含发行包包含 .NET 和 Windows Desktop 运行时。
+请查看安装目录或便携包中 licenses 文件夹内的原始许可及第三方声明。
+Python 运行器调用用户本机的解释器，发行包不包含 Python。

@@ -1,5 +1,9 @@
 # 今日日程（TodayPanel）
 
+Copyright © 2026–2027 PanAi-cpu. 保留所有权利。 [版权与第三方组件说明](COPYRIGHT.txt)
+
+本仓库未授予额外的开源许可。第三方代码和随包分发的运行时按其各自许可使用。
+
 **今日日程 1.3.1** · [GitHub 发布页](https://github.com/PanAi-cpu/Schedule/releases)
 
 升级前从托盘退出旧版，选择原安装目录。正式版沿用原有日程和笔记，试用目录 MemoPreview 的数据不会自动合并。
