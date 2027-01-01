@@ -232,7 +232,7 @@ sealed class SetupForm : Form
                 c.Visible = c is Landscape || c == _heading || c == _status || c == _install || c == _cancel;
             _heading.Text = "安装完成";
             _status.Text = "今日日程已准备就绪。";
-            var tips = Wizard.Caption("在主屏左上角停留两秒，或快速点击三次，打开面板。\n\n按 Ctrl + M，随时记下待办步骤。", 0, 0, 10);
+            var tips = Wizard.Caption("在主屏左上角停留两秒，或快速点击三次，打开面板。\n\n在面板下方记录备忘，点击“固定”保持展开。", 0, 0, 10);
             tips.Location = _dir.Parent!.Location;
             Controls.Add(tips);
             _install.Enabled = _cancel.Enabled = true;

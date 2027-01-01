@@ -11,7 +11,7 @@
     <AssemblyName>TodayPanel</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
-    <Version>1.3.0-preview.4</Version>
+    <Version>1.3.0</Version>
     <Product>今日日程</Product>
     <AssemblyTitle>今日日程</AssemblyTitle>
     <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>

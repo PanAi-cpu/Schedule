@@ -1,6 +1,8 @@
 # 今日日程（TodayPanel）
 
-当前试用版 **1.3.0-preview.4**。先从托盘退出正式版，再双击 `Try-Preview.cmd`。试用数据存放于 `%LOCALAPPDATA%\TodayPanel\MemoPreview`，不自动合并。数据格式与正式版 1.2.1 相同。
+**今日日程 1.3.0** · [下载 Windows x64 正式版](https://github.com/PanAi-cpu/Schedule/releases/tag/v1.3.0)
+
+升级前从托盘退出旧版，选择原安装目录。正式版沿用原有日程和笔记，试用目录 MemoPreview 的数据不会自动合并。
 
 Windows 桌面日程面板，默认停留唤起、失焦即收，日程和笔记保存在本机。
 
@@ -66,7 +68,7 @@ Windows 桌面日程面板，默认停留唤起、失焦即收，日程和笔记
 
 ### 详细层（同窗口内，宽度 720）
 
-1.2.1 默认打开**单日时间轴**，也可从今日层底部“时间轴”进入。交互参考 [Outlook 日历创建日程](https://support.microsoft.com/en-us/outlook/create-modify-or-delete-a-meeting-request-or-appointment-in-outlook-com) 和 [日历时间刻度](https://support.microsoft.com/en-us/outlook/calendar/change-the-calendar-time-scale-in-outlook)。
+1.3.0 默认打开**单日时间轴**，也可从今日层底部“时间轴”进入。交互参考 [Outlook 日历创建日程](https://support.microsoft.com/en-us/outlook/create-modify-or-delete-a-meeting-request-or-appointment-in-outlook-com) 和 [日历时间刻度](https://support.microsoft.com/en-us/outlook/calendar/change-the-calendar-time-scale-in-outlook)。
 
 - 空白处点击新建 30 分钟日程，或拖出一个时间段再输入标题；卡片高度表示真实时长。
 - 单击卡片选中，双击或 Enter 打开浮动编辑框；开始、结束时间可直接输入，结束最晚 24:00，暂不支持跨天。
@@ -175,13 +177,13 @@ $env:DOTNET_ROOT = "$env:USERPROFILE\.dotnet"
 & "$env:USERPROFILE\.dotnet\dotnet.exe" run -c Debug
 
 # 发布（自包含单目录，可直接拷走运行，不依赖本机 .NET）
-& "$env:USERPROFILE\.dotnet\dotnet.exe" publish -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true -p:DebugType=None -o bin/official/TodayPanel-1.2.1-win-x64
-.\tools\build-installer.ps1 -PublishDirectory bin/official/TodayPanel-1.2.1-win-x64
+& "$env:USERPROFILE\.dotnet\dotnet.exe" publish -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true -p:DebugType=None -o bin/official/TodayPanel-1.3.0-win-x64
+.\tools\build-installer.ps1 -PublishDirectory bin/official/TodayPanel-1.3.0-win-x64
 ```
 
-试用版发布后复制 `tools/Try-Preview.cmd` 到发布目录。以下为上一正式版分发信息。
-- 便携包：`dist\TodayPanel-1.2.1-win-x64.zip`（约 64MB，解压后双击 `TodayPanel.exe`）
-- [安装包](dist/TodayPanel-1.2.1-Setup.exe) 默认装到 `%LOCALAPPDATA%\Programs\TodayPanel`。可输入路径或浏览选择空文件夹、已有安装目录。选择快捷方式和启动选项后点“安装”直接开始写入。安装前点“取消”或按 Esc 可退出。写入期间请等待完成。只覆盖程序包同名文件，保留目录里的其他文件。
+正式版下载
+- [便携包](https://github.com/PanAi-cpu/Schedule/releases/download/v1.3.0/TodayPanel-1.3.0-win-x64.zip)（约 64MB，解压后双击 `TodayPanel.exe`）
+- [安装包](https://github.com/PanAi-cpu/Schedule/releases/download/v1.3.0/TodayPanel-1.3.0-Setup.exe) 默认装到 `%LOCALAPPDATA%\Programs\TodayPanel`。可输入路径或浏览选择空文件夹、已有安装目录。选择快捷方式和启动选项后点“安装”直接开始写入。安装前点“取消”或按 Esc 可退出。写入期间请等待完成。只覆盖程序包同名文件，保留目录里的其他文件。
 
 首次运行会在托盘出现图标、在 `%LOCALAPPDATA%\TodayPanel\` 生成 `settings.json`；旧版数据首次修改保存时迁移到 v4，并按来源保留 `tasks.json.v1.bak` 、`tasks.json.v2.bak` 或 `tasks.json.v3.bak`。
 
