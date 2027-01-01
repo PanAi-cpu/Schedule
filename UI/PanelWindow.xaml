@@ -34,6 +34,25 @@
       </Setter>
       <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource Brush.Hover}"/></Trigger></Style.Triggers>
     </Style>
+    <Style x:Key="DateArrow" TargetType="Button">
+      <Setter Property="Width" Value="28"/>
+      <Setter Property="Height" Value="30"/>
+      <Setter Property="Focusable" Value="False"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Hit" Background="Transparent" CornerRadius="4">
+              <Path Data="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" Stroke="{DynamicResource Brush.TextSecondary}"
+                    StrokeLineJoin="Round" StrokeThickness="1.6" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Hit" Property="Background" Value="{DynamicResource Brush.Hover}"/></Trigger>
+              <Trigger Property="IsPressed" Value="True"><Setter TargetName="Hit" Property="Background" Value="{DynamicResource Brush.AccentSoft}"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
     <!-- 细滚动条 -->
     <Style x:Key="ThinScrollBar" TargetType="ScrollBar">
       <Setter Property="Width" Value="6"/>
@@ -105,13 +124,15 @@
                   <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                  <TextBlock x:Name="DateText" FontSize="13.5" FontWeight="SemiBold" Foreground="{DynamicResource Brush.Text}"/>
-                  <TextBlock x:Name="ClockText" FontSize="12" Margin="8,1,0,0" Foreground="{DynamicResource Brush.TextSecondary}"/>
+                  <Button x:Name="PreviousDay" Style="{StaticResource DateArrow}" Tag="M6,1 L1,6 6,11" ToolTip="前一天" AutomationProperties.Name="前一天" Click="DayArrow_Click"/>
+                  <TextBlock x:Name="DateText" Width="112" VerticalAlignment="Center" TextAlignment="Center" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource Brush.Text}"/>
+                  <Button x:Name="NextDay" Style="{StaticResource DateArrow}" Tag="M1,1 L6,6 1,11" ToolTip="后一天" AutomationProperties.Name="后一天" Click="DayArrow_Click"/>
                 </StackPanel>
-                <Border x:Name="BackTodayBtn" Grid.Column="1" CornerRadius="10" Padding="8,2,8,3" Margin="4,0,6,0"
+                <TextBlock x:Name="ClockText" Grid.Column="1" Width="54" TextAlignment="Center" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource Brush.TextSecondary}"/>
+                <Border x:Name="BackTodayBtn" Grid.Column="1" CornerRadius="4" Width="54" Height="28"
                         Background="{DynamicResource Brush.AccentSoft}" Cursor="Hand" VerticalAlignment="Center"
                         Visibility="Collapsed" MouseLeftButtonUp="BackToday_MouseLeftButtonUp">
-                  <TextBlock Text="回到今天" FontSize="11" Foreground="{DynamicResource Brush.Accent}"/>
+                  <TextBlock Text="回今天" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource Brush.ToolInk}"/>
                 </Border>
                 <Border x:Name="ExpandBtn" Grid.Column="2" Width="26" Height="26" CornerRadius="6" Background="Transparent"
                         VerticalAlignment="Center" MouseEnter="ExpandBtn_MouseEnter" MouseLeave="ExpandBtn_MouseLeave">

@@ -98,7 +98,7 @@ public partial class App : Application
         };
         _tray.ToggleAutoStartRequested += on =>
         {
-            AutoStart.Set(on);
+            AutoStart.Set(on, AppPaths.ExePath);
             _tray.AutoStartEnabled = AutoStart.IsEnabled();
         };
         _tray.ExitRequested += () => Shutdown();

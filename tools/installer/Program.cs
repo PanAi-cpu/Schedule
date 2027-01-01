@@ -2,6 +2,7 @@
 using System.IO.Compression;
 using System.Reflection;
 using System.Windows.Forms;
+using TodayPanel.Services;
 
 namespace TodayPanelSetup;
 
@@ -116,6 +117,8 @@ sealed class SetupForm : Form
     readonly CheckBox _desktop = new();
     readonly CheckBox _startMenu = new();
     readonly CheckBox _start = new();
+    readonly CheckBox _autoStart = new();
+    readonly bool _wasAutoStart = AutoStart.IsEnabled();
     readonly Label _status = Wizard.Caption("日程和笔记保存在本机，升级时会保留。", 280, 69, 9.5f);
     readonly Button _install = Wizard.Action("安装", 658, 352, 126, true);
     readonly Button _cancel = Wizard.Action("取消", 550, 352, 96);
@@ -144,10 +147,14 @@ sealed class SetupForm : Form
         }
         Option(_desktop, "创建桌面快捷方式", 219);
         Option(_startMenu, "添加到开始菜单", 252);
-        Option(_start, "在完成页显示“立即启动”", 285);
+        Option(_autoStart, "开机自动启动", 219);
+        _autoStart.Left = 535;
+        _autoStart.Checked = _wasAutoStart;
+        Option(_start, "安装完成后立即运行", 252);
+        _start.Left = 535;
         Controls.AddRange([new Landscape(246, 420), _heading, _status,
             Wizard.Caption("安装位置", 280, 101, 10, true), field, _browse,
-            Wizard.Caption("安装选项", 280, 185, 10, true), _desktop, _startMenu, _start,
+            Wizard.Caption("安装选项", 280, 185, 10, true), _desktop, _startMenu, _autoStart, _start,
             new Panel { Bounds = new Rectangle(284, 329, 500, 1), BackColor = Color.FromArgb(224, 234, 236) },
             _progress, _install, _cancel]);
         _progress.BringToFront();
@@ -206,7 +213,7 @@ sealed class SetupForm : Form
             }
             _busy = true;
             _install.Enabled = _cancel.Enabled = _dir.Enabled = _browse.Enabled = false;
-            _desktop.Enabled = _startMenu.Enabled = _start.Enabled = false;
+            _desktop.Enabled = _startMenu.Enabled = _autoStart.Enabled = _start.Enabled = false;
             _status.Text = "正在写入程序文件…";
             _progress.Value = 0;
             _progress.Visible = true;
@@ -227,6 +234,8 @@ sealed class SetupForm : Form
             {
                 MessageBox.Show(this, ex.Message, "已安装，但快捷方式创建失败");
             }
+            if ((_autoStart.Checked || _wasAutoStart) && !AutoStart.Set(_autoStart.Checked, exe))
+                MessageBox.Show(this, "程序已安装，开机自启设置未保存。可在托盘菜单重试。", Program.AppName);
             _busy = false;
             foreach (Control c in Controls)
                 c.Visible = c is Landscape || c == _heading || c == _status || c == _install || c == _cancel;
@@ -236,21 +245,24 @@ sealed class SetupForm : Form
             tips.Location = _dir.Parent!.Location;
             Controls.Add(tips);
             _install.Enabled = _cancel.Enabled = true;
-            _cancel.Visible = _start.Checked;
             _cancel.Text = "关闭";
-            _install.Text = _start.Checked ? "立即启动" : "完成";
+            _install.Text = "立即运行";
             _install.Click -= StartInstall;
-            _install.Click += (_, _) =>
+            void Launch()
             {
-                if (_start.Checked)
+                try
                 {
-                    try { Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = dir }); }
-                    catch (Exception ex) { MessageBox.Show(this, ex.Message, "启动失败"); }
+                    Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = dir });
+                    _status.Text = "今日日程已启动，可从系统托盘打开。";
+                    _install.Visible = false;
+                    AcceptButton = _cancel;
+                    _cancel.Focus();
                 }
-                Close();
-            };
-            if (!_start.Checked) CancelButton = _install;
+                catch (Exception ex) { MessageBox.Show(this, ex.Message, "启动失败"); }
+            }
+            _install.Click += (_, _) => { Launch(); if (!_install.Visible) Close(); };
             _install.Focus();
+            if (_start.Checked) Launch();
         }
         catch (Exception ex)
         {
@@ -258,7 +270,7 @@ sealed class SetupForm : Form
             _progress.Visible = false;
             _status.Text = "请检查安装位置，退出旧版后重试。";
             _install.Enabled = _cancel.Enabled = _dir.Enabled = _browse.Enabled = true;
-            _desktop.Enabled = _startMenu.Enabled = _start.Enabled = true;
+            _desktop.Enabled = _startMenu.Enabled = _autoStart.Enabled = _start.Enabled = true;
             MessageBox.Show(this, ex.Message, "安装失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }

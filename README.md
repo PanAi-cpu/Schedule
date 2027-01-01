@@ -1,6 +1,6 @@
 # 今日日程（TodayPanel）
 
-**今日日程 1.3.0** · [下载 Windows x64 正式版](https://github.com/PanAi-cpu/Schedule/releases/tag/v1.3.0)
+**今日日程 1.3.1** · [GitHub 发布页](https://github.com/PanAi-cpu/Schedule/releases)
 
 升级前从托盘退出旧版，选择原安装目录。正式版沿用原有日程和笔记，试用目录 MemoPreview 的数据不会自动合并。
 
@@ -19,8 +19,13 @@ Windows 桌面日程面板，默认停留唤起、失焦即收，日程和笔记
 
 ## 交互速查
 
+### 一级面板按天查看
+
+点日期两侧的箭头查看前一天或后一天，点“回今天”返回当天。列表、日记、备忘录和快捷添加都对应当前显示的日期。快捷输入未提交的草稿按日期暂存，收起面板时清空。行内编辑时先保存或取消再切换日期。
+
 ### 热区与唤起
-- 主屏左上角有一块**不可见的判定区**（默认 40×40 DIP，`settings.json` 可调）。指针顶在正角落 `(0,0)` 静止不动也能正常计时弹出（对贴边时略微为负的坐标有少量容差，计时期间以实际光标位置为准）。
+- 旧配置的默认值 40 会按 32 使用，其他自定义尺寸保留。如需恢复 40，请同时设置 compactHotZoneDefault 为 true。
+- 主屏左上角有一块**不可见的判定区**（默认 32×32 DIP，`settings.json` 可调）。指针顶在正角落 `(0,0)` 静止不动也能正常计时弹出（对贴边时略微为负的坐标有少量容差，计时期间以实际光标位置为准）。
 - 在主屏左上角热区内 650ms 内左键连点三次可立即唤起。全屏屏蔽仍有效，三次点击也会传给原窗口。
 - 鼠标进入判定区开始计时，角上出现 2px 进度弧；**停留满 2 秒**（可调 0.5–5 秒）面板滑出。
 - 离开判定区、或计时期间位移超过 30 DIP（以进入点为锚点）→ 重置计时；快速划过不会触发。
@@ -68,7 +73,7 @@ Windows 桌面日程面板，默认停留唤起、失焦即收，日程和笔记
 
 ### 详细层（同窗口内，宽度 720）
 
-1.3.0 默认打开**单日时间轴**，也可从今日层底部“时间轴”进入。交互参考 [Outlook 日历创建日程](https://support.microsoft.com/en-us/outlook/create-modify-or-delete-a-meeting-request-or-appointment-in-outlook-com) 和 [日历时间刻度](https://support.microsoft.com/en-us/outlook/calendar/change-the-calendar-time-scale-in-outlook)。
+1.3.1 默认打开**单日时间轴**，也可从今日层底部“时间轴”进入。交互参考 [Outlook 日历创建日程](https://support.microsoft.com/en-us/outlook/create-modify-or-delete-a-meeting-request-or-appointment-in-outlook-com) 和 [日历时间刻度](https://support.microsoft.com/en-us/outlook/calendar/change-the-calendar-time-scale-in-outlook)。
 
 - 空白处点击新建 30 分钟日程，或拖出一个时间段再输入标题；卡片高度表示真实时长。
 - 单击卡片选中，双击或 Enter 打开浮动编辑框；开始、结束时间可直接输入，结束最晚 24:00，暂不支持跨天。
@@ -136,7 +141,8 @@ Windows 桌面日程面板，默认停留唤起、失焦即收，日程和笔记
 ```json
 {
   "dwellMs": 2000,
-  "hotZoneSizePx": 40,
+  "hotZoneSizePx": 32,
+  "compactHotZoneDefault": true,
   "arcRadiusPx": 16,
   "moveResetPx": 30,
   "cooldownMs": 500,
@@ -177,13 +183,13 @@ $env:DOTNET_ROOT = "$env:USERPROFILE\.dotnet"
 & "$env:USERPROFILE\.dotnet\dotnet.exe" run -c Debug
 
 # 发布（自包含单目录，可直接拷走运行，不依赖本机 .NET）
-& "$env:USERPROFILE\.dotnet\dotnet.exe" publish -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true -p:DebugType=None -o bin/official/TodayPanel-1.3.0-win-x64
-.\tools\build-installer.ps1 -PublishDirectory bin/official/TodayPanel-1.3.0-win-x64
+& "$env:USERPROFILE\.dotnet\dotnet.exe" publish -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true -p:DebugType=None -o bin/official/TodayPanel-1.3.1-win-x64
+.\tools\build-installer.ps1 -PublishDirectory bin/official/TodayPanel-1.3.1-win-x64
 ```
 
 正式版下载
-- [便携包](https://github.com/PanAi-cpu/Schedule/releases/download/v1.3.0/TodayPanel-1.3.0-win-x64.zip)（约 64MB，解压后双击 `TodayPanel.exe`）
-- [安装包](https://github.com/PanAi-cpu/Schedule/releases/download/v1.3.0/TodayPanel-1.3.0-Setup.exe) 默认装到 `%LOCALAPPDATA%\Programs\TodayPanel`。可输入路径或浏览选择空文件夹、已有安装目录。选择快捷方式和启动选项后点“安装”直接开始写入。安装前点“取消”或按 Esc 可退出。写入期间请等待完成。只覆盖程序包同名文件，保留目录里的其他文件。
+- 便携包 `dist/TodayPanel-1.3.1-win-x64.zip`（约 64MB，解压后双击 `TodayPanel.exe`）
+- 安装包 `dist/TodayPanel-1.3.1-Setup.exe` 默认装到 `%LOCALAPPDATA%\Programs\TodayPanel`。可输入路径或浏览选择空文件夹、已有安装目录。新装默认不开机自启，升级沿用原选择。“安装完成后立即运行”默认勾选，取消后仍可在完成页点“立即运行”。选择快捷方式和启动选项后点“安装”直接开始写入。安装前点“取消”或按 Esc 可退出。写入期间请等待完成。只覆盖程序包同名文件，保留目录里的其他文件。
 
 首次运行会在托盘出现图标、在 `%LOCALAPPDATA%\TodayPanel\` 生成 `settings.json`；旧版数据首次修改保存时迁移到 v4，并按来源保留 `tasks.json.v1.bak` 、`tasks.json.v2.bak` 或 `tasks.json.v3.bak`。
 

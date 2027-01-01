@@ -61,6 +61,8 @@ public partial class PanelWindow : Window
     DateOnly _viewDate = DateOnly.FromDateTime(DateTime.Now);
     DateOnly _focusDate = DateOnly.FromDateTime(DateTime.Now);
     bool _viewIsToday = true;
+    readonly Dictionary<DateOnly, string> _quickDrafts = new();
+    DateOnly _inputDate;
     string? _selectedId;
     string? _editingId;
     TextBox? _editBox;
@@ -398,6 +400,7 @@ public partial class PanelWindow : Window
         _pendingDayRollover = false;
         TodayLayer.Visibility = Visibility.Visible;
         DetailLayer.Visibility = Visibility.Collapsed;
+        _quickDrafts.Clear();
         if (QuickInput.Text.Length > 0) QuickInput.Text = "";
         ClearUndo();
         ResetDragState();
@@ -663,9 +666,16 @@ public partial class PanelWindow : Window
     void UpdateHeader()
     {
         var today = DateOnly.FromDateTime(DateTime.Now);
+        string relative = (_viewDate.DayNumber - today.DayNumber) switch
+        {
+            -1 => "昨天", 1 => "明天", _ => Ui.WeekdayName(_viewDate)
+        };
         DateText.Text = _viewDate.Year == today.Year
-            ? $"{_viewDate.Month}月{_viewDate.Day}日 {Ui.WeekdayName(_viewDate)}"
-            : $"{_viewDate.Year}年{_viewDate.Month}月{_viewDate.Day}日 {Ui.WeekdayName(_viewDate)}";
+            ? $"{_viewDate:M月d日} {relative}"
+            : $"{_viewDate:yyyy/M/d} {relative}";
+        DateText.ToolTip = $"{_viewDate:yyyy年M月d日} {Ui.WeekdayName(_viewDate)}";
+        ClockText.Visibility = _viewDate == today ? Visibility.Visible : Visibility.Collapsed;
+        QuickPlaceholder.Text = _viewDate == today ? "快速记录…" : $"添加到{_viewDate:M月d日}…";
         BackTodayBtn.Visibility = _viewDate != today ? Visibility.Visible : Visibility.Collapsed;
         ClockText.Text = DateTime.Now.ToString("HH:mm");
     }
@@ -1538,6 +1548,7 @@ public partial class PanelWindow : Window
     {
         var now = DateTime.Now;
         ClockText.Text = now.ToString("HH:mm");
+        if (!_viewIsToday && _layer == Layer.Today) UpdateHeader();
         var today = DateOnly.FromDateTime(now);
         if (_isOpen && _layer == Layer.Today && _viewIsToday && _viewDate != today)
         {
@@ -1547,7 +1558,7 @@ public partial class PanelWindow : Window
                 _pendingDayRollover = true;
                 return;
             }
-            ApplyDayRollover(today);
+            SwitchDay(today);
         }
     }
 
@@ -1558,25 +1569,22 @@ public partial class PanelWindow : Window
         var today = DateOnly.FromDateTime(DateTime.Now);
         if (_viewDate == today) { _pendingDayRollover = false; return; }
         if (IsTyping || IsDragging) return;
-        ApplyDayRollover(today);
+        SwitchDay(today);
     }
 
-    void ApplyDayRollover(DateOnly today)
+    void SwitchDay(DateOnly date)
     {
+        if (!_isOpen || _layer != Layer.Today || IsDragging || _editingId != null) return;
+        _forceShowAll = false;
         _pendingDayRollover = false;
-        _viewDate = today;
-        _focusDate = today;
-        _viewIsToday = true;
+        _viewDate = _focusDate = date;
+        _viewIsToday = date == DateOnly.FromDateTime(DateTime.Now);
         _selectedId = null;
-        _editingId = null;
-        _editBox = null;
         ClearUndo();
+        _store.Flush();
         LoadDiaryForViewDate();
-        if (_isOpen && _layer == Layer.Today)
-        {
-            double h = RefreshTodayList();
-            AnimateWindowTo(TodayW, h);
-        }
+        TodayScroll.ScrollToTop();
+        AnimateWindowTo(TodayW, RefreshTodayList());
     }
 
     void StartClock()
@@ -1932,22 +1940,18 @@ public partial class PanelWindow : Window
         ExpandToDetail();
     }
 
+    void DayArrow_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        int delta = sender == PreviousDay ? -1 : 1;
+        if (_viewDate.DayNumber + delta < 0 || _viewDate.DayNumber + delta > DateOnly.MaxValue.DayNumber) return;
+        SwitchDay(_viewDate.AddDays(delta));
+    }
+
     void BackToday_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
-        if (IsDragging) return;
-        if (_editingId != null) CancelEdit();
-        ClearUndo();
-        _viewDate = DateOnly.FromDateTime(DateTime.Now);
-        _viewIsToday = true;
-        _selectedId = null;
-        _pendingDayRollover = false;
-        LoadDiaryForViewDate();
-        if (_isOpen && _layer == Layer.Today)
-        {
-            double h = RefreshTodayList();
-            AnimateWindowTo(TodayW, h);
-        }
+        SwitchDay(DateOnly.FromDateTime(DateTime.Now));
     }
 
     void Undo_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
@@ -2058,5 +2062,19 @@ public partial class PanelWindow : Window
 
     // ======================= 日记 =======================
 
-    void LoadDiaryForViewDate() { _todayNotes.ShowPeriod(_viewDate, false); UpdateTools(); }
+    void LoadDiaryForViewDate()
+    {
+        if (_inputDate != _viewDate)
+        {
+            if (QuickInput.Text.Length == 0) _quickDrafts.Remove(_inputDate);
+            else _quickDrafts[_inputDate] = QuickInput.Text;
+            _inputDate = _viewDate;
+            QuickInput.IsUndoEnabled = false;
+            QuickInput.Text = _quickDrafts.GetValueOrDefault(_viewDate, "");
+            QuickInput.IsUndoEnabled = true;
+            QuickInput.CaretIndex = QuickInput.Text.Length;
+        }
+        _todayNotes.ShowPeriod(_viewDate, false);
+        UpdateTools();
+    }
 }

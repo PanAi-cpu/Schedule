@@ -20,17 +20,18 @@ public static class AutoStart
         }
     }
 
-    public static void Set(bool enabled)
+    public static bool Set(bool enabled, string exePath)
     {
         try
         {
             using var k = Registry.CurrentUser.CreateSubKey(RunKey);
-            if (enabled) k.SetValue(ValueName, "\"" + AppPaths.ExePath + "\"");
+            if (enabled) k.SetValue(ValueName, "\"" + exePath + "\"");
             else k.DeleteValue(ValueName, false);
+            return true;
         }
         catch
         {
-            // ignore
+            return false;
         }
     }
 }

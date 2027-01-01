@@ -1,5 +1,7 @@
 # 交接说明（给接手的新智能体）
 
+> 1.3.1 一级面板通过日期左右箭头切换，快捷输入按日暂存至面板收起。默认热区 32 DIP。安装程序共用 AutoStart，开机自启新装默认关闭，安装完成即运行可取消。
+
 > 正式版 1.3.0 沿用 preview.4 的界面与 v4 数据格式，正式包不含试用启动脚本。番茄钟使用 settings.json，Python 运行器需本机 Python 3。
 
 > 1.3.0-preview.4 调整工具栏、计时与代码页布局。工具按钮通过 Brush.ToolInk 与 Brush.ToolOnInk 适配系统主题，日程卡片继续使用原来的强调色。
@@ -19,14 +21,14 @@
 
 ## 0. 一句话现状
 
-「今日日程（TodayPanel）」：主屏左上角一块**不可见的 40×40 热区**，鼠标停留 2 秒（默认）从左
+「今日日程（TodayPanel）」：主屏左上角一块**不可见的 32×32 热区**，鼠标停留 2 秒（默认）从左
 上角滑出「今日层」下拉面板（300 DIP 宽），管理当天任务 + 当天日记 + 拖动排序 / 撤销删除；按 `→`
 展开为 720 DIP 宽的「详细层」（周/月/年视图，月视图下方是「本月目标」）。不占屏幕、不抢快捷键、
 空闲 0 CPU、纯本地存储（单进程 WPF，无任何第三方依赖）。
 
 - 项目根目录：`E:\Pan Ai\Desktop\日程表软件`（git 仓库，远程 `origin git@github.com:PanAi-cpu/Schedule.git`）
-- 源码：C# / .NET 8 (`net8.0-windows`) / WPF，单工程 `TodayPanel.csproj`（Version 1.3.0）
-- 产物：`dist\TodayPanel-1.3.0-win-x64.zip`（便携，解压双击 `TodayPanel.exe`）；`dist\TodayPanel-1.3.0-Setup.exe`（安装包）
+- 源码：C# / .NET 8 (`net8.0-windows`) / WPF，单工程 `TodayPanel.csproj`（Version 1.3.1）
+- 产物：`dist\TodayPanel-1.3.1-win-x64.zip`（便携，解压双击 `TodayPanel.exe`）；`dist\TodayPanel-1.3.1-Setup.exe`（安装包）
 - 数据目录：`%LOCALAPPDATA%\TodayPanel\`（当前 schema v4，旧版首次保存前备份）
 
 ## 1. 环境与构建（必读，有坑）
@@ -155,8 +157,8 @@ UI/Views/YearView.cs     年视图；ClearContent() 收起时释放视觉
 
 ## 7. 分发
 
-- 便携包 `dist\TodayPanel-1.3.0-win-x64.zip`：从独立正式发布目录打包，含顶层目录 `TodayPanel-1.3.0-win-x64\`。
-- 安装包 `dist\TodayPanel-1.3.0-Setup.exe`：自包含 WinForms 安装器，内嵌 payload zip；源码在 `tools\installer\`（`TodayPanelSetup.csproj` + `Program.cs` + `Wizard.cs` + `app.ico`），用 `tools\build-installer.ps1`（纯 ASCII，先生成 `payload.zip` 再发布单文件）重建。
+- 便携包 `dist\TodayPanel-1.3.1-win-x64.zip`：从独立正式发布目录打包，含顶层目录 `TodayPanel-1.3.1-win-x64\`。
+- 安装包 `dist\TodayPanel-1.3.1-Setup.exe`：自包含 WinForms 安装器，内嵌 payload zip；源码在 `tools\installer\`（`TodayPanelSetup.csproj` + `Program.cs` + `Wizard.cs` + `app.ico`），用 `tools\build-installer.ps1`（纯 ASCII，先生成 `payload.zip` 再发布单文件）重建。
   - 默认安装到 `%LOCALAPPDATA%\Programs\TodayPanel`（无需管理员），安装位置文本框可编辑，也可点“浏览…”选空文件夹 / 已有安装目录（非空且不是已有安装目录会被拒绝）；
   - 点“安装”直接开始写入；“取消”按钮与 Esc 正常关闭窗口；
   - 安装前提示退出正在使用的目标版本。安装只覆盖包中同名文件，不再结束旧进程或清空目录。可选桌面和开始菜单快捷方式，完成页可启动程序。

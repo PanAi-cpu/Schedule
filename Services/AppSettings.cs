@@ -10,7 +10,8 @@ public sealed class AppSettings
     public int DwellMs { get; set; } = 2000;
 
     /// <summary>不可见判定区边长（DIP）</summary>
-    public double HotZoneSizePx { get; set; } = 40;
+    public double HotZoneSizePx { get; set; } = 32;
+    public bool CompactHotZoneDefault { get; set; }
 
     /// <summary>进度弧半径（DIP）</summary>
     public double ArcRadiusPx { get; set; } = 16;
@@ -50,9 +51,12 @@ public sealed class AppSettings
             {
                 var loaded = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path), JsonOpts);
                 if (loaded != null) s = loaded;
+                // 早期设置会自动写出默认 40，后续手动改回 40 应继续生效。
+                if (!s.CompactHotZoneDefault && s.HotZoneSizePx == 40) s.HotZoneSizePx = 32;
             }
             else
             {
+                s.CompactHotZoneDefault = true;
                 s.Save(path);
             }
         }
@@ -60,6 +64,7 @@ public sealed class AppSettings
         {
             // 配置文件损坏时用默认值
         }
+        s.CompactHotZoneDefault = true;
         s.Normalize();
         return s;
     }
