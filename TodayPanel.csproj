@@ -40,13 +40,13 @@
   <Target Name="IncludeRuntimeNotices" AfterTargets="Publish" Condition="'$(SelfContained)' == 'true'">
     <Copy SourceFiles="%(ResolvedRuntimePack.PackageDirectory)/LICENSE.TXT"
           DestinationFiles="$(PublishDir)/licenses/dotnet-LICENSE.txt"
-          Condition="Exists('%(ResolvedRuntimePack.PackageDirectory)/LICENSE.TXT')" />
+          Condition="'%(ResolvedRuntimePack.FrameworkName)' == 'Microsoft.NETCore.App' And Exists('%(ResolvedRuntimePack.PackageDirectory)/LICENSE.TXT')" />
     <Copy SourceFiles="%(ResolvedRuntimePack.PackageDirectory)/LICENSE"
           DestinationFiles="$(PublishDir)/licenses/desktop-LICENSE.txt"
-          Condition="Exists('%(ResolvedRuntimePack.PackageDirectory)/LICENSE')" />
+          Condition="'%(ResolvedRuntimePack.FrameworkName)' == 'Microsoft.WindowsDesktop.App' And Exists('%(ResolvedRuntimePack.PackageDirectory)/LICENSE')" />
     <Copy SourceFiles="%(ResolvedRuntimePack.PackageDirectory)/THIRD-PARTY-NOTICES.TXT"
           DestinationFiles="$(PublishDir)/licenses/dotnet-THIRD-PARTY-NOTICES.txt"
-          Condition="Exists('%(ResolvedRuntimePack.PackageDirectory)/THIRD-PARTY-NOTICES.TXT')" />
+          Condition="'%(ResolvedRuntimePack.FrameworkName)' == 'Microsoft.NETCore.App' And Exists('%(ResolvedRuntimePack.PackageDirectory)/THIRD-PARTY-NOTICES.TXT')" />
     <Error Condition="!Exists('$(PublishDir)/licenses/dotnet-LICENSE.txt') Or !Exists('$(PublishDir)/licenses/desktop-LICENSE.txt') Or !Exists('$(PublishDir)/licenses/dotnet-THIRD-PARTY-NOTICES.txt')" Text="Missing runtime license or third-party notices." />
   </Target>
 </Project>
