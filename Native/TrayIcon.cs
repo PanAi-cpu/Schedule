@@ -14,7 +14,30 @@ public sealed class TrayIcon : IDisposable
 
     readonly IntPtr _hwnd;
     readonly string _tip;
-    IntPtr _hIcon;
+    IntPtr _hIcon, _progressIcon;
+    string? _progressTip;
+
+    public void SetProgress(byte[]? png, string? tip)
+    {
+        if (png == null && _progressIcon == IntPtr.Zero && _progressTip == null) return;
+        var previous = _progressIcon;
+        _progressTip = tip;
+        _progressIcon = png == null ? IntPtr.Zero :
+            NativeMethods.CreateIconFromResourceEx(png, (uint)png.Length, true, 0x30000, 16, 16, 0);
+        var data = MakeData();
+        NativeMethods.Shell_NotifyIconW(NativeMethods.NIM_MODIFY, ref data);
+        if (previous != IntPtr.Zero) NativeMethods.DestroyIcon(previous);
+    }
+
+    public void Notify(string message)
+    {
+        var data = MakeData();
+        data.uFlags = 0x10;
+        data.szInfoTitle = "今日日程 · 番茄钟";
+        data.szInfo = message;
+        data.dwInfoFlags = 1;
+        NativeMethods.Shell_NotifyIconW(NativeMethods.NIM_MODIFY, ref data);
+    }
     bool _added;
 
     public event Action? LeftClick;
@@ -60,8 +83,8 @@ public sealed class TrayIcon : IDisposable
             uID = 1,
             uFlags = NativeMethods.NIF_MESSAGE | NativeMethods.NIF_ICON | NativeMethods.NIF_TIP,
             uCallbackMessage = CallbackMessage,
-            hIcon = _hIcon,
-            szTip = _tip,
+            hIcon = _progressIcon == IntPtr.Zero ? _hIcon : _progressIcon,
+            szTip = _progressTip ?? _tip,
             szInfo = "",
             szInfoTitle = "",
         };
@@ -141,6 +164,7 @@ public sealed class TrayIcon : IDisposable
                 NativeMethods.Shell_NotifyIconW(NativeMethods.NIM_DELETE, ref d);
                 _added = false;
             }
+            if (_progressIcon != IntPtr.Zero) NativeMethods.DestroyIcon(_progressIcon);
             if (_hIcon != IntPtr.Zero)
             {
                 NativeMethods.DestroyIcon(_hIcon);

@@ -27,6 +27,12 @@ public sealed class AppSettings
     /// <summary>今日层宽度（DIP，280–320）</summary>
     public int PanelWidthPx { get; set; } = 300;
 
+    public int FocusMinutes { get; set; } = 25;
+    public int BreakMinutes { get; set; } = 5;
+    public int FocusDisplay { get; set; }
+    public Dictionary<string, FocusDay> FocusHistory { get; set; } = new();
+    public sealed record FocusDay(int Count, int Minutes);
+
     static readonly JsonSerializerOptions JsonOpts = new()
     {
         WriteIndented = true,
@@ -60,6 +66,10 @@ public sealed class AppSettings
 
     void Normalize()
     {
+        FocusMinutes = Math.Clamp(FocusMinutes, 1, 180);
+        BreakMinutes = Math.Clamp(BreakMinutes, 1, 60);
+        FocusDisplay = Math.Clamp(FocusDisplay, 0, 2);
+        FocusHistory ??= new();
         DwellMs = Math.Clamp(DwellMs, 500, 5000);
         HotZoneSizePx = Math.Clamp(HotZoneSizePx, 10, 200);
         ArcRadiusPx = Math.Clamp(ArcRadiusPx, 8, 48);
@@ -69,16 +79,17 @@ public sealed class AppSettings
         PanelWidthPx = Math.Clamp(PanelWidthPx, 280, 320);
     }
 
-    public void Save(string path)
+    public bool Save(string path)
     {
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllText(path, JsonSerializer.Serialize(this, JsonOpts));
+            return true;
         }
         catch
         {
-            // ignore
+            return false;
         }
     }
 }

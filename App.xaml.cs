@@ -103,6 +103,7 @@ public partial class App : Application
         };
         _tray.ExitRequested += () => Shutdown();
 
+        _panel.Tray = _tray;
         _panel.WarmUp();
 
         // 监听“第二实例唤起”事件
@@ -178,6 +179,7 @@ public partial class App : Application
     {
         // 锁屏/解锁/唤醒后丢弃残留的计时、冷却与展开状态，避免解锁或唤醒瞬间弹出面板
         if (_panel != null && _panel.IsOpen) _panel.Collapse(CollapseReason.Deactivated);
+        _panel?.ResumeTimer();
         _hotzone?.ResetState();
     }
 

@@ -166,6 +166,8 @@ public partial class PanelWindow : Window
 
         _todayNotes = new NotesView(store, true);
         _detailNotes = new NotesView(store, false);
+        _todayNotes.PageChanged += UpdateTools;
+        _detailNotes.PageChanged += UpdateTools;
         TodayNotesHost.Children.Add(_todayNotes);
         DetailNotesHost.Children.Add(_detailNotes);
         foreach (var notes in new[] { _todayNotes, _detailNotes })
@@ -291,6 +293,7 @@ public partial class PanelWindow : Window
             if (NativeMethods.GetForegroundWindow() != _hwnd) ForceForeground(_hwnd);
             if (_layer == Layer.Today && !IsTyping) FocusSelf();
         }));
+        UpdateTools();
         StartClock();
         BeginShowAnimation();
         {
@@ -326,6 +329,9 @@ public partial class PanelWindow : Window
     {
         if (!_isOpen) return;
         _isOpen = false;
+        _pinned = false;
+        CloseTool();
+        UpdateTools();
         _closing = true;
         _day.CancelEditor();
         _leaveTimer.Stop();
@@ -446,6 +452,8 @@ public partial class PanelWindow : Window
 
     public void ForceClose()
     {
+        _python?.Shutdown();
+        _timerView?.Shutdown();
         _isOpen = false;
         _closing = false;
         _leaveTimer.Stop();
@@ -475,6 +483,7 @@ public partial class PanelWindow : Window
 
     void AnimateWindowTo(double w, double h, int durationMs = 165)
     {
+        if (ToolHost.IsVisible && w == TodayW) return;
         if (!IsVisible || durationMs <= 0)
         {
             ApplyPanelSize(w, h);
@@ -606,7 +615,7 @@ public partial class PanelWindow : Window
             // 重新读取主题后再套一次
             ApplyBackdrop();
         }
-        if (!_isOpen) return;
+        if (!_isOpen || ToolHost.IsVisible) return;
         if (_layer == Layer.Today)
         {
             double h = RefreshTodayList();
@@ -620,7 +629,7 @@ public partial class PanelWindow : Window
 
     // ======================= 今日层 =======================
 
-    bool IsTyping => (_layer == Layer.Detail && _day.IsEditing) || QuickInput.IsKeyboardFocused
+    bool IsTyping => (ToolHost.IsKeyboardFocusWithin && Keyboard.FocusedElement is TextBox) || (_layer == Layer.Detail && _day.IsEditing) || QuickInput.IsKeyboardFocused
         || _todayNotes.IsKeyboardFocusWithin || _detailNotes.IsKeyboardFocusWithin
         || (_editBox != null && _editBox.IsKeyboardFocused)
         || (_layer == Layer.Detail && _month.IsTyping);
@@ -679,7 +688,7 @@ public partial class PanelWindow : Window
         double maxH = Math.Max(200, workH * TodayMaxRatio);
         double noticeBlock = _noticeVisible ? NoticeBlockH : 0;
         double undoBlock = _undoTask != null ? UndoBlockH : 0;
-        double baseH = HeaderBlockH + FooterBlockH + noticeBlock + undoBlock;
+        double baseH = 36 + HeaderBlockH + FooterBlockH + noticeBlock + undoBlock;
         TodayNotesHost.Height = Math.Clamp(maxH - baseH - RowH * 2 - ListPadH, 86, NotesHeight);
         double fixedH = baseH + TodayNotesHost.Height;
 
@@ -1439,6 +1448,7 @@ public partial class PanelWindow : Window
 
     void StartLeaveTimer()
     {
+        if (_pinned) return;
         _leaveTimer.Stop();
         _leaveTimer.Interval = TimeSpan.FromMilliseconds(_settings.CollapseDelayMs);
         _leaveTimer.Start();
@@ -1514,7 +1524,7 @@ public partial class PanelWindow : Window
         if (_awaitingReenter) return;
         if (Surface.IsMouseOver || IsCursorOverPanel()) return;
         if (IsTyping || IsDragging) return;
-        Collapse(CollapseReason.MouseLeave);
+        if (!_pinned) Collapse(CollapseReason.MouseLeave);
     }
 
     void ResumeLeaveIfOutside()
@@ -1663,6 +1673,7 @@ public partial class PanelWindow : Window
 
         bool timeline = _tab is DetailTab.Day or DetailTab.Week;
         DetailNotesHost.Visibility = _day.Visibility = timeline ? Visibility.Visible : Visibility.Collapsed;
+        UpdateTools();
         if (timeline) _detailNotes.ShowPeriod(_focusDate, _tab == DetailTab.Week);
         _month.Visibility = _tab == DetailTab.Month ? Visibility.Visible : Visibility.Collapsed;
         _year.Visibility = _tab == DetailTab.Year ? Visibility.Visible : Visibility.Collapsed;
@@ -1753,11 +1764,9 @@ public partial class PanelWindow : Window
         if (e.Key == Key.ImeProcessed) return;   // 输入法组合键交给 IME
         if (e.Handled) return;
         bool timeline = _layer == Layer.Detail && _tab is DetailTab.Day or DetailTab.Week;
-        if (e.Key is Key.M or Key.J && Keyboard.Modifiers == ModifierKeys.Control && !IsDragging &&
-            (_layer == Layer.Today || timeline) && !_day.IsEditing && _editingId == null)
+        if (ToolHost.IsVisible)
         {
-            e.Handled = true;
-            (timeline ? _detailNotes : _todayNotes).FocusField(e.Key == Key.M);
+            if (e.Key == Key.Escape) { e.Handled = true; CloseTool(); }
             return;
         }
         if (_todayNotes.IsKeyboardFocusWithin || _detailNotes.IsKeyboardFocusWithin) return;
@@ -1895,7 +1904,7 @@ public partial class PanelWindow : Window
             return;
         }
         Diag.Log($"deactivated: fgCls={ClassOfWindow(NativeMethods.GetForegroundWindow())}");
-        Collapse(CollapseReason.Deactivated);
+        if (!_pinned) Collapse(CollapseReason.Deactivated);
     }
 
     void DeactCheckTick(object? sender, EventArgs e)
@@ -1905,7 +1914,7 @@ public partial class PanelWindow : Window
         var fg = NativeMethods.GetForegroundWindow();
         if (fg == _hwnd) return;
         Diag.Log($"deactivated (post-grace): fgCls={ClassOfWindow(fg)}");
-        Collapse(CollapseReason.Deactivated);
+        if (!_pinned) Collapse(CollapseReason.Deactivated);
     }
 
     void Root_PreviewMouseDown(object sender, MouseButtonEventArgs e)
@@ -1914,7 +1923,7 @@ public partial class PanelWindow : Window
         if (e.OriginalSource is DependencyObject d && (d == Surface || Surface.IsAncestorOf(d))) return;
         // 点在阴影/透明留白上：等同于点了面板外
         e.Handled = true;
-        Collapse(CollapseReason.Deactivated);
+        if (!_pinned) Collapse(CollapseReason.Deactivated);
     }
 
     void Header_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
@@ -2049,5 +2058,5 @@ public partial class PanelWindow : Window
 
     // ======================= 日记 =======================
 
-    void LoadDiaryForViewDate() => _todayNotes.ShowPeriod(_viewDate, false);
+    void LoadDiaryForViewDate() { _todayNotes.ShowPeriod(_viewDate, false); UpdateTools(); }
 }

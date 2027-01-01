@@ -12,7 +12,8 @@ public sealed class NotesView : Grid
     readonly TextBox[] _fields = new TextBox[2];
     readonly TextBlock[] _labels = new TextBlock[2];
     readonly TextBlock[] _hints = new TextBlock[2];
-    readonly Button[] _switches = new Button[2];
+    public bool JournalVisible => _page == 0;
+    public event Action? PageChanged;
     int _page = 1;
     DateOnly _date;
     bool _week, _loading;
@@ -33,20 +34,8 @@ public sealed class NotesView : Grid
             {
                 FontSize = 11.5, FontWeight = FontWeights.SemiBold, Margin = new Thickness(6, 3, 0, 2)
             }.SR(TextBlock.ForegroundProperty, "Brush.TextSecondary");
-            var header = new DockPanel { Margin = new Thickness(0, 3, 3, 1) };
-            var toggle = _switches[i] = new Button
-            {
-                Content = i == 1 ? "日记" : "备忘录", Focusable = false,
-                Cursor = Cursors.Hand, FontSize = 11.5,
-                ToolTip = i == 1 ? "打开日记 · Ctrl+J" : "返回备忘录 · Ctrl+M"
-            };
-            toggle.SetResourceReference(StyleProperty, "NoteSwitch");
-            toggle.Click += (_, _) => FocusField(index == 0);
-            DockPanel.SetDock(toggle, Dock.Right);
-            header.Children.Add(toggle);
-            header.Children.Add(label);
-            DockPanel.SetDock(header, Dock.Top);
-            body.Children.Add(header);
+            DockPanel.SetDock(label, Dock.Top);
+            body.Children.Add(label);
             var area = new Grid();
             var box = _fields[i] = new TextBox
             {
@@ -113,8 +102,8 @@ public sealed class NotesView : Grid
             SetColumn(Children[i], _week ? i : 0);
             SetColumnSpan(Children[i], _week ? 1 : 2);
             Children[i].Visibility = _week || i == page ? Visibility.Visible : Visibility.Collapsed;
-            _switches[i].Visibility = _week ? Visibility.Collapsed : Visibility.Visible;
         }
+        PageChanged?.Invoke();
     }
 
     public void FocusField(bool? memo = null)

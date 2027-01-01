@@ -1,6 +1,6 @@
 # 交接说明（给接手的新智能体）
 
-> 1.3.0-preview.2 使用正式版 v4 数据格式。今日和日视图默认通栏备忘录，日记通过标题旁按钮切换。Ctrl+M / Ctrl+J 切换，周视图仍双栏。试用目录为 MemoPreview。
+> 1.3.0-preview.3 沿用 MemoPreview 与 v4 数据格式。日记入口移至底栏，移除笔记专用快捷键。PanelTools 管理固定与工具切换，TimerView 仅在倒计时时运行，记录保存在 settings.json。PythonRunner 调用本机解释器，执行用户明确运行的代码，不提供安全隔离。试用包不含 Python。
 
 > 正式版 1.2.1 已沿用 preview.4 的主程序交互。安装向导采用独立绘制的山景和冷色时钟图标。构建步骤见 README，使用干净的发布目录，不打包 Try-Preview.cmd。
 

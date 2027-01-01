@@ -12,16 +12,27 @@
         Deactivated="Window_Deactivated">
   <Window.Resources>
     <Style x:Key="NoteSwitch" TargetType="Button">
-      <Setter Property="Foreground" Value="{DynamicResource Brush.Accent}"/>
+      <Setter Property="Margin" Value="2,0"/>
+      <Setter Property="Focusable" Value="False"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Foreground" Value="{DynamicResource Brush.TextSecondary}"/>
+      <Setter Property="Background" Value="{DynamicResource Brush.SegmentBg}"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Button">
-            <Border CornerRadius="5" Background="{DynamicResource Brush.AccentSoft}" Padding="10,3">
-              <ContentPresenter/>
+            <Border CornerRadius="5" Background="{TemplateBinding Background}" Padding="1">
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Path Data="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" Stroke="{TemplateBinding Foreground}"
+                      StrokeThickness="1.25" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                      Width="13" Height="14" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                <ContentPresenter VerticalAlignment="Center"/>
+              </StackPanel>
             </Border>
           </ControlTemplate>
         </Setter.Value>
       </Setter>
+      <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{DynamicResource Brush.Accent}"/></Trigger></Style.Triggers>
     </Style>
     <!-- 细滚动条 -->
     <Style x:Key="ThinScrollBar" TargetType="ScrollBar">
@@ -72,7 +83,8 @@
       <!-- 内容层 -->
       <Border x:Name="Surface" CornerRadius="0,8,8,8" Background="Transparent">
         <Grid>
-
+          <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="36"/></Grid.RowDefinitions>
+          <Grid x:Name="CalendarHost">
           <!-- ==================== 今日层 ==================== -->
           <Grid x:Name="TodayLayer">
             <Grid.RowDefinitions>
@@ -228,6 +240,16 @@
             <Border x:Name="DetailFocus" Width="0" Height="0" HorizontalAlignment="Left" VerticalAlignment="Top" Focusable="True" FocusVisualStyle="{x:Null}" IsHitTestVisible="False"/>
           </Grid>
 
+          </Grid>
+          <Grid x:Name="ToolHost" Visibility="Collapsed" ClipToBounds="True"/>
+          <Border Grid.Row="1" Margin="10,0" Padding="0,4,0,5" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Brush.Divider}">
+            <UniformGrid Columns="4" MaxWidth="420">
+              <Button x:Name="JournalButton" Style="{StaticResource NoteSwitch}" Tag="M2,2 L11,2 11,12 2,12 Z M4,2 L4,12 M6,5 L9,5 M6,8 L8,8" Click="JournalClick" Content="日记"/>
+              <Button x:Name="FocusButton" Style="{StaticResource NoteSwitch}" Tag="M6.5,3 A5,5 0 1 1 6.49,3 Z M5,1 L8,1 M6.5,5 L6.5,8 8.5,9" Click="FocusClick" Content="番茄钟"/>
+              <Button x:Name="PythonButton" Style="{StaticResource NoteSwitch}" Tag="M4,3 L1,7 4,11 M9,3 L12,7 9,11 M8,2 L5,12" Click="PythonClick" Content="Python"/>
+              <Button x:Name="PinButton" Style="{StaticResource NoteSwitch}" Tag="M3,2 L10,2 M4,2 L4,6 2,9 11,9 9,6 9,2 M6.5,9 L6.5,13" Click="PinClick" Content="固定"/>
+            </UniformGrid>
+          </Border>
         </Grid>
       </Border>
     </Grid>

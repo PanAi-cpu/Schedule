@@ -5,6 +5,9 @@ namespace TodayPanel.Native;
 
 internal static class NativeMethods
 {
+    [DllImport("user32.dll")]
+    public static extern IntPtr CreateIconFromResourceEx(byte[] data, uint size, bool icon, uint version, int width, int height, uint flags);
+
     public delegate IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam);
 
     public delegate void WinEventDelegate(

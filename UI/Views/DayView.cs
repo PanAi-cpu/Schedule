@@ -164,7 +164,7 @@ public sealed class DayView : Grid
         _error.Text = $"时长  {end - start} 分钟";
     }
 
-    static Button Button(string text, Action action, bool primary = false)
+    internal static Button Button(string text, Action action, bool primary = false)
     {
         var b = new Button { Content = text, Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(4, 0, 0, 0), FontSize = 12, Cursor = Cursors.Hand }
             .SR(Control.BackgroundProperty, primary ? "Brush.Accent" : "Brush.SegmentBg").SR(Control.ForegroundProperty, primary ? "Brush.OnAccent" : "Brush.Text");
