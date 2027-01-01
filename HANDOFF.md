@@ -1,6 +1,6 @@
 # 交接说明（给接手的新智能体）
 
-> 1.3.0-preview.1 增加今日层三餐切换（Ctrl+E）。NotesView 复用原有高度，schema v5 的 notes 增加 breakfast、lunch、dinner 三种日期键，升级时保留 v4 备份。试用入口 Try-Preview.cmd 使用 MealsPreview 独立数据。
+> 1.3.0-preview.2 使用正式版 v4 数据格式。今日和日视图默认通栏备忘录，日记通过标题旁按钮切换。Ctrl+M / Ctrl+J 切换，周视图仍双栏。试用目录为 MemoPreview。
 
 > 正式版 1.2.1 已沿用 preview.4 的主程序交互。安装向导采用独立绘制的山景和冷色时钟图标。构建步骤见 README，使用干净的发布目录，不打包 Try-Preview.cmd。
 
@@ -23,7 +23,7 @@
 - 项目根目录：`E:\Pan Ai\Desktop\日程表软件`（git 仓库，远程 `origin git@github.com:PanAi-cpu/Schedule.git`）
 - 源码：C# / .NET 8 (`net8.0-windows`) / WPF，单工程 `TodayPanel.csproj`（Version 1.2.1）
 - 产物：`dist\TodayPanel-1.2.1-win-x64.zip`（便携，解压双击 `TodayPanel.exe`）；`dist\TodayPanel-1.2.1-Setup.exe`（安装包）
-- 数据目录：`%LOCALAPPDATA%\TodayPanel\`（当前 schema v5，旧版首次保存前备份）
+- 数据目录：`%LOCALAPPDATA%\TodayPanel\`（当前 schema v4，旧版首次保存前备份）
 
 ## 1. 环境与构建（必读，有坑）
 

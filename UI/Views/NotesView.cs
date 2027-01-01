@@ -9,44 +9,44 @@ namespace TodayPanel.UI.Views;
 public sealed class NotesView : Grid
 {
     readonly TaskStore _store;
-    readonly TextBox[] _fields;
-    readonly TextBlock[] _labels;
-    readonly TextBlock[] _hints;
-    readonly bool _meals;
-    static readonly string[] MealNames = ["早餐", "午餐", "晚餐"];
+    readonly TextBox[] _fields = new TextBox[2];
+    readonly TextBlock[] _labels = new TextBlock[2];
+    readonly TextBlock[] _hints = new TextBlock[2];
+    readonly Button[] _switches = new Button[2];
+    int _page = 1;
     DateOnly _date;
     bool _week, _loading;
 
     public event Action? Leave;
     public event Action? Dismiss;
 
-    public NotesView(TaskStore store, bool stacked, bool meals = false)
+    public NotesView(TaskStore store, bool stacked)
     {
         _store = store;
-        _meals = meals;
-        int count = meals ? 3 : 2;
-        _fields = new TextBox[count];
-        _labels = new TextBlock[count];
-        _hints = new TextBlock[count];
-        for (int i = 0; i < _fields.Length; i++)
+        ColumnDefinitions.Add(new ColumnDefinition());
+        ColumnDefinitions.Add(new ColumnDefinition());
+        for (int i = 0; i < 2; i++)
         {
-            if (stacked) RowDefinitions.Add(new RowDefinition());
-            else ColumnDefinitions.Add(new ColumnDefinition());
             int index = i;
             var body = new DockPanel();
             var label = _labels[i] = new TextBlock
             {
                 FontSize = 11.5, FontWeight = FontWeights.SemiBold, Margin = new Thickness(6, 3, 0, 2)
             }.SR(TextBlock.ForegroundProperty, "Brush.TextSecondary");
-            if (meals)
+            var header = new DockPanel { Margin = new Thickness(0, 3, 3, 1) };
+            var toggle = _switches[i] = new Button
             {
-                label.VerticalAlignment = VerticalAlignment.Center;
-                label.Text = MealNames[i];
-                label.Margin = new Thickness(6, 0, 8, 0);
-                label.SR(TextBlock.ForegroundProperty, "Brush.Accent");
-            }
-            DockPanel.SetDock(label, meals ? Dock.Left : Dock.Top);
-            body.Children.Add(label);
+                Content = i == 1 ? "日记" : "备忘录", Focusable = false,
+                Cursor = Cursors.Hand, FontSize = 11.5,
+                ToolTip = i == 1 ? "打开日记 · Ctrl+J" : "返回备忘录 · Ctrl+M"
+            };
+            toggle.SetResourceReference(StyleProperty, "NoteSwitch");
+            toggle.Click += (_, _) => FocusField(index == 0);
+            DockPanel.SetDock(toggle, Dock.Right);
+            header.Children.Add(toggle);
+            header.Children.Add(label);
+            DockPanel.SetDock(header, Dock.Top);
+            body.Children.Add(header);
             var area = new Grid();
             var box = _fields[i] = new TextBox
             {
@@ -60,14 +60,6 @@ public sealed class NotesView : Grid
             {
                 FontSize = 12, Margin = new Thickness(7, 3, 0, 0), IsHitTestVisible = false
             }.SR(TextBlock.ForegroundProperty, "Brush.TextSecondary");
-            if (meals)
-            {
-                box.VerticalContentAlignment = VerticalAlignment.Center;
-                hint.VerticalAlignment = VerticalAlignment.Center;
-                hint.Margin = new Thickness(6, 0, 0, 0);
-                hint.Text = "吃了什么…";
-                System.Windows.Automation.AutomationProperties.SetName(box, MealNames[i]);
-            }
             area.Children.Add(box);
             area.Children.Add(hint);
             body.Children.Add(area);
@@ -87,30 +79,49 @@ public sealed class NotesView : Grid
             box.TextChanged += (_, _) =>
             {
                 hint.Visibility = box.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-                if (_loading) return;
-                if (meals) _store.SetMeal(_date, index, box.Text);
-                else _store.SetNote(_date, _week, index == 1, box.Text);
+                if (!_loading) _store.SetNote(_date, _week, index == 1, box.Text);
             };
             box.PreviewKeyDown += (_, e) =>
             {
                 if (e.Key == Key.ImeProcessed) return;
-                if (e.Key == Key.Escape) { e.Handled = true; Dismiss?.Invoke(); }
+                if (e.Key == Key.Escape)
+                {
+                    e.Handled = true;
+                    if (!_week && index == 0) FocusField(true);
+                    else Dismiss?.Invoke();
+                    return;
+                }
                 if (e.Key != Key.Tab) return;
                 e.Handled = true;
                 int next = index + (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? -1 : 1);
-                if (next >= 0 && next < _fields.Length) _fields[next].Focus();
+                if (_week && (next is 0 or 1)) _fields[next].Focus();
                 else Leave?.Invoke();
             };
-            if (stacked) SetRow(frame, i);
-            else SetColumn(frame, i);
+
             Children.Add(frame);
+        }
+        ResetPage();
+    }
+
+    public void ResetPage() => SetPage(_week ? 0 : 1);
+
+    void SetPage(int page)
+    {
+        _page = page;
+        for (int i = 0; i < 2; i++)
+        {
+            SetColumn(Children[i], _week ? i : 0);
+            SetColumnSpan(Children[i], _week ? 1 : 2);
+            Children[i].Visibility = _week || i == page ? Visibility.Visible : Visibility.Collapsed;
+            _switches[i].Visibility = _week ? Visibility.Collapsed : Visibility.Visible;
         }
     }
 
-    public void FocusField(bool memo = false)
+    public void FocusField(bool? memo = null)
     {
-        int index = _meals ? Array.FindIndex(_fields, f => f.Text.Length == 0) : memo ? 1 : 0;
-        var field = _fields[Math.Max(0, index)];
+        int index = memo.HasValue ? (memo.Value ? 1 : 0) : (_week ? 0 : _page);
+        if (!_week && index != _page) SetPage(index);
+        var field = _fields[index];
         field.Focus();
         field.CaretIndex = field.Text.Length;
         field.ScrollToEnd();
@@ -122,21 +133,19 @@ public sealed class NotesView : Grid
         bool changed = date != _date || week != _week;
         _date = date;
         _week = week;
+        if (changed) ResetPage();
         _loading = true;
         try
         {
-            if (!_meals)
-            {
-                string suffix = !week && date != DateOnly.FromDateTime(DateTime.Now) ? $"   {date:M月d日}" : "";
-                _labels[0].Text = week ? "周记" : "日记" + suffix;
-                _labels[1].Text = week ? "周备忘录" : "当日备忘录" + suffix;
-                _hints[0].Text = week ? "这一周的回顾…" : "记录这一天…";
-                _hints[1].Text = week ? "记下这周要跟进的事…" : "随手记步骤，回车换行…";
-            }
-            for (int i = 0; i < _fields.Length; i++)
+            string suffix = !week && date != DateOnly.FromDateTime(DateTime.Now) ? $"   {date:M月d日}" : "";
+            _labels[0].Text = week ? "周记" : "日记" + suffix;
+            _labels[1].Text = week ? "周备忘录" : "当日备忘录" + suffix;
+            _hints[0].Text = week ? "这一周的回顾…" : "记录这一天…";
+            _hints[1].Text = week ? "记下这周要跟进的事…" : "随手记步骤，回车换行…";
+            for (int i = 0; i < 2; i++)
             {
                 var field = _fields[i];
-                string value = _meals ? _store.GetMeal(date, i) : _store.GetNote(date, week, i == 1);
+                string value = _store.GetNote(date, week, i == 1);
                 if (!changed && (field.IsKeyboardFocused || field.Text == value)) continue;
                 // 切换日期后清除上一天的撤销栈，防止 Ctrl+Z 把文字带到另一天。
                 field.IsUndoEnabled = false;

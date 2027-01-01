@@ -11,6 +11,18 @@
         PreviewKeyDown="Window_PreviewKeyDown"
         Deactivated="Window_Deactivated">
   <Window.Resources>
+    <Style x:Key="NoteSwitch" TargetType="Button">
+      <Setter Property="Foreground" Value="{DynamicResource Brush.Accent}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border CornerRadius="5" Background="{DynamicResource Brush.AccentSoft}" Padding="10,3">
+              <ContentPresenter/>
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
     <!-- 细滚动条 -->
     <Style x:Key="ThinScrollBar" TargetType="ScrollBar">
       <Setter Property="Width" Value="6"/>
@@ -137,25 +149,14 @@
             <!-- 底部快捷输入行 -->
             <Border Grid.Row="3" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Brush.Divider}" Margin="12,0,12,0" Padding="0,1,0,3">
               <Grid>
-                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="50"/><ColumnDefinition Width="58"/></Grid.ColumnDefinitions>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="68"/></Grid.ColumnDefinitions>
                 <TextBox x:Name="QuickInput" BorderThickness="0" Background="Transparent" Foreground="{DynamicResource Brush.Text}"
                          CaretBrush="{DynamicResource Brush.Accent}" SelectionBrush="{DynamicResource Brush.Accent}"
                          FontSize="13" Padding="5,8,5,8" VerticalContentAlignment="Center"
                          KeyDown="QuickInput_KeyDown" TextChanged="QuickInput_TextChanged"/>
                 <TextBlock x:Name="QuickPlaceholder" Text="快速记录…" FontSize="13" Foreground="{DynamicResource Brush.TextTertiary}"
                            Margin="8,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
-                <Button x:Name="MealsButton" Grid.Column="1" Content="三餐" FontSize="12" Cursor="Hand"
-                        Focusable="False" Margin="0,5,5,5" Click="Meals_Click" ToolTip="三餐记录 · Ctrl+E"
-                        Foreground="{DynamicResource Brush.Accent}" Background="{DynamicResource Brush.AccentSoft}">
-                  <Button.Template>
-                    <ControlTemplate TargetType="Button">
-                      <Border Background="{TemplateBinding Background}" CornerRadius="5">
-                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                      </Border>
-                    </ControlTemplate>
-                  </Button.Template>
-                </Button>
-                <Border Grid.Column="2" Background="{DynamicResource Brush.AccentSoft}" CornerRadius="5" Margin="0,5,0,5" Cursor="Hand" MouseLeftButtonUp="Header_MouseLeftButtonUp">
+                <Border Grid.Column="1" Background="{DynamicResource Brush.AccentSoft}" CornerRadius="5" Margin="0,5,0,5" Cursor="Hand" MouseLeftButtonUp="Header_MouseLeftButtonUp">
                   <TextBlock Text="时间轴" Foreground="{DynamicResource Brush.Accent}" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                 </Border>
               </Grid>

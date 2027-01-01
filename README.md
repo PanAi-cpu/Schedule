@@ -1,6 +1,6 @@
 # 今日日程（TodayPanel）
 
-当前试用版 **1.3.0-preview.1**。从托盘退出正式版，双击试用包里的 `Try-Preview.cmd`。数据独立保存在 `%LOCALAPPDATA%\TodayPanel\MealsPreview`。直接启动 exe 会使用正式数据，首次写入升级到 v5，旧版本将只能读取。
+当前试用版 **1.3.0-preview.2**。先从托盘退出正式版，再双击 `Try-Preview.cmd`。试用数据存放于 `%LOCALAPPDATA%\TodayPanel\MemoPreview`，不自动合并。数据格式与正式版 1.2.1 相同。
 
 一个零视觉常驻、停留唤起、失焦即收的今日日程下拉面板（Windows 11，单进程，本地存储，不联网）。
 
@@ -36,7 +36,7 @@
 | `Space` | 切换所选任务状态 |
 | `Enter` | 行内编辑（`HH:mm 标题`，Enter 保存 / Esc 取消 / Tab 保存并返回） |
 | `Delete` | 删除所选任务（无确认，改为底部出现 6 秒撤销条，可点“撤销”或按 `Ctrl+Z` 恢复） |
-| `Tab` | 列表 → 快捷输入框 → 日记 → 当日备忘录 → 列表 循环 |
+| `Tab` | 列表 → 快捷输入框 → 当前笔记（默认备忘录） → 列表 循环 |
 | `→` / 点顶部或“时间轴” | 进入详细层（单日时间轴） |
 | `Esc` | 收起 |
 
@@ -45,9 +45,8 @@
 - 输入法组合输入中：回车不提交（交给 IME），Esc 先取消组合。
 - 已完成任务灰显 + 删除线；进行中任务左侧有强调色条；状态切换图标有 130ms 轻量弹入动效。
 - 列表放不下时自动把已完成折叠为“已完成 (k)”，点击展开；今天没有任务时显示空状态。
-- **三餐** 位于今日面板的时间轴按钮旁。点按或 Ctrl+E 打开当前日期的早餐、午餐、晚餐，定位到第一项空白处。Tab / Shift+Tab 切换，Enter 换行，输入后 900ms 自动保存，失焦立即保存。点返回或在餐次输入框按 Esc 回到日记。
-- **日记与当日备忘录** 在今日层上下排列，与日视图底部共享同一天的内容。今日、日、周视图中可用 Ctrl+M 直接到备忘录末尾。
-  - Enter 换行，今日层 Tab 从日记到备忘录再回到列表，Esc 收起。中文输入法组词时优先处理候选。
+- **当日备忘录** 默认占满今日面板和日视图底部的笔记区。点击右侧“日记”切换，点“备忘录”或在日记中按 Esc 返回。换日或收起后默认显示备忘录。
+  - Ctrl+M 直达备忘录，Ctrl+J 打开日记（周视图为周记）。Enter 换行，Tab 从今日笔记回列表，中文输入法组词时优先处理候选。
   - 输入防抖 900ms 保存，失焦 / 收起时立即落盘；单篇上限 20000 字；纯空白视为清空。
   - 正在笔记里输入时鼠标移出不会收起。
 - 面板开着跨过 00:00 会自动切到新的一天；若届时正在打字或拖动，会推迟到忙完（失焦 / 松手）后切换。
@@ -86,33 +85,32 @@
 
 | 文件 | 说明 |
 |---|---|
-| `tasks.json` | 全部任务、三餐、月目标、日记、周记和备忘录，单文件（schema **v5**）。任务仅手动改期，不自动顺延 |
+| `tasks.json` | 全部任务、月目标、日记、周记和备忘录，单文件（schema **v4**）。任务仅手动改期，不自动顺延 |
 | `tasks.json.bak` | 上一次成功保存的版本（每次写入前复制留下；复制失败不会阻断主写入） |
 | `tasks.json.v1.bak` | 从 v1 首次升级到 v2 前保留的原始 v1 文件 |
 | `tasks.json.v2.bak` | 从 v2 升级前的原始文件 |
 | `tasks.json.v3.bak` | 从 v3 升级前的原始文件 |
-| `tasks.json.v4.bak` | 从 v4 升级前的原始文件 |
 | `tasks.corrupt-*.json` | 检测到损坏时原文件的备份 |
 | `settings.json` | 可调参数，首次运行写入默认值 |
 | `diag.log` | 本地诊断日志（启动 / 唤起延迟 / 热区与全屏状态切换 / 拖动 / 目标操作等） |
 
-`tasks.json`（v5）结构：
+`tasks.json`（v4）结构：
 
 ```json
 {
-  "version": 5,
+  "version": 4,
   "tasks": [ { "id": "…", "date": "2026-12-24", "time": "14:00", "durationMinutes": 30, "title": "…", "state": "todo|doing|done", "createdAt": "…", "order": 0 } ],
   "monthGoals": { "2026-12": [ { "id": "…", "text": "…", "done": false, "createdAt": "…" } ] },
   "diary": { "2026-12-24": "多行文本…" },
-  "notes": { "breakfast/2026-12-24": "豆浆", "lunch/2026-12-24": "米饭", "dinner/2026-12-24": "面条", "memo/2026-12-24": "日备忘", "journal/2026-12-21": "周记", "weekMemo/2026-12-21": "周备忘" }
+  "notes": { "memo/2026-12-24": "日备忘", "journal/2026-12-21": "周记", "weekMemo/2026-12-21": "周备忘" }
 }
 ```
 
 - `order`：同一天内从 0 开始的手动顺序；读取 v1 文件（没有 `order`）时按 `(时间, 创建时间)` 自动补齐，行为与 v1 一致。
-- `durationMinutes`：时长（分钟）。旧文件缺少时默认 30 分钟，读取时限制为至少 1 分钟、结束不超过当天 24:00。首次保存 v5 前按来源版本保留 `.v1.bak` 、`.v2.bak` 、`.v3.bak` 或 `.v4.bak`。
+- `durationMinutes`：时长（分钟）。旧文件缺少时默认 30 分钟，读取时限制为至少 1 分钟、结束不超过当天 24:00。首次保存 v4 前按来源版本保留 `.v1.bak` 、`.v2.bak` 或 `.v3.bak`。
 - `monthGoals` / `diary` / `notes` 为空时不写入。
 - 校验规则：`tasks` 保持严格校验（任何一条非法 → 整个文件判损坏走恢复流程）；`monthGoals` / `diary` / `notes` 是新增可选字段，按**宽容**处理：缺字段视为空，单条非法只丢弃该条并在提示条里说明“已忽略 N 条…”，不会让旧数据判坏。
-- **更高版本保护**：若读到 `version` 大于 5 的文件（例如未来版本），进入只读保护：不覆盖、不改名、提示“数据文件来自更新版本的程序”，也不会写入 `.bak`。
+- **更高版本保护**：若读到 `version` 大于 4 的文件（例如未来版本），进入只读保护：不覆盖、不改名、提示“数据文件来自更新版本的程序”，也不会写入 `.bak`。
 
 写入：修改后 400ms 防抖（笔记 900ms）→ 先 `File.Copy` 把上一份好文件留作 `.bak` → 再原地覆盖 `tasks.json` 并 `Flush(true)`；收起面板 / 退出前同步落盘；失败自动重试 5 次，仍失败则每 3 秒重试并在面板提示。
 
@@ -166,15 +164,15 @@ $env:DOTNET_ROOT = "$env:USERPROFILE\.dotnet"
 & "$env:USERPROFILE\.dotnet\dotnet.exe" run -c Debug
 
 # 发布（自包含单目录，可直接拷走运行，不依赖本机 .NET）
-& "$env:USERPROFILE\.dotnet\dotnet.exe" publish -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true -p:DebugType=None -o publish
-Copy-Item tools/Try-Preview.cmd publish
+& "$env:USERPROFILE\.dotnet\dotnet.exe" publish -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true -p:DebugType=None -o bin/official/TodayPanel-1.2.1-win-x64
+.\tools\build-installer.ps1 -PublishDirectory bin/official/TodayPanel-1.2.1-win-x64
 ```
 
-试用包见 `dist/TodayPanel-1.3.0-preview.1-win-x64.zip`。以下为上一正式版的分发说明。
+试用版发布后复制 `tools/Try-Preview.cmd` 到发布目录。以下为上一正式版分发信息。
 - 便携包：`dist\TodayPanel-1.2.1-win-x64.zip`（约 64MB，解压后双击 `TodayPanel.exe`）
 - [安装包](dist/TodayPanel-1.2.1-Setup.exe) 默认装到 `%LOCALAPPDATA%\Programs\TodayPanel`。可输入路径或浏览选择空文件夹、已有安装目录。选择快捷方式和启动选项后点“安装”直接开始写入。安装前点“取消”或按 Esc 可退出。写入期间请等待完成。只覆盖程序包同名文件，保留目录里的其他文件。
 
-首次运行会在托盘出现图标、在 `%LOCALAPPDATA%\TodayPanel\` 生成 `settings.json`；旧版数据首次修改保存时迁移到 v5，并按来源保留 `tasks.json.v1.bak` 、`tasks.json.v2.bak` 、`tasks.json.v3.bak` 或 `tasks.json.v4.bak`。
+首次运行会在托盘出现图标、在 `%LOCALAPPDATA%\TodayPanel\` 生成 `settings.json`；旧版数据首次修改保存时迁移到 v4，并按来源保留 `tasks.json.v1.bak` 、`tasks.json.v2.bak` 或 `tasks.json.v3.bak`。
 
 > `tools/` 下是开发辅助脚本：`gen-icon.ps1` 生成图标、`install-dotnet.ps1` 安装用户级 .NET 8 SDK、`test-lib.ps1` 是 E2E 输入模拟/截图测试库（PowerShell 5.1 对无 BOM 的 UTF-8 脚本按 ANSI 解析，含中文的脚本请保存为 UTF-8 with BOM）。
 
@@ -184,7 +182,7 @@ Copy-Item tools/Try-Preview.cmd publish
 App.xaml(.cs)            启动、单实例、消息窗口、托盘与热区装配、锁屏/唤醒复位
 Models/TaskItem.cs       任务模型（id / date / time / title / state / createdAt / order）
 Models/MonthGoal.cs      月目标条目（id / text / done / createdAt）
-Services/                TaskStore（存储 v5、迁移与恢复）、SystemTheme、AppSettings、AutoStart、Diag
+Services/                TaskStore（存储 v4、迁移与恢复）、SystemTheme、AppSettings、AutoStart、Diag
 Native/                  MouseHook(WH_MOUSE_LL)、FullscreenWatcher、TrayIcon、Acrylic、P/Invoke
 Core/HotZoneController   热区状态机（计时 / 位移重置 / 冷却 / 手动收起需离开重入 / 角落容差 / 复位）
 UI/PanelWindow          面板壳、今日层（拖动排序/撤销/日记）、详细层、键盘流、焦点归还、动画
