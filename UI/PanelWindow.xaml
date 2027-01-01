@@ -17,11 +17,11 @@
       <Setter Property="FontSize" Value="12"/>
       <Setter Property="Cursor" Value="Hand"/>
       <Setter Property="Foreground" Value="{DynamicResource Brush.TextSecondary}"/>
-      <Setter Property="Background" Value="{DynamicResource Brush.SegmentBg}"/>
+      <Setter Property="Background" Value="Transparent"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Button">
-            <Border CornerRadius="5" Background="{TemplateBinding Background}" Padding="1">
+            <Border CornerRadius="2" Background="{TemplateBinding Background}" BorderBrush="{DynamicResource Brush.ToolInk}" BorderThickness="{TemplateBinding BorderThickness}">
               <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
                 <Path Data="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" Stroke="{TemplateBinding Foreground}"
                       StrokeThickness="1.25" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
@@ -32,7 +32,7 @@
           </ControlTemplate>
         </Setter.Value>
       </Setter>
-      <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{DynamicResource Brush.Accent}"/></Trigger></Style.Triggers>
+      <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource Brush.Hover}"/></Trigger></Style.Triggers>
     </Style>
     <!-- 细滚动条 -->
     <Style x:Key="ThinScrollBar" TargetType="ScrollBar">
@@ -168,8 +168,8 @@
                          KeyDown="QuickInput_KeyDown" TextChanged="QuickInput_TextChanged"/>
                 <TextBlock x:Name="QuickPlaceholder" Text="快速记录…" FontSize="13" Foreground="{DynamicResource Brush.TextTertiary}"
                            Margin="8,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
-                <Border Grid.Column="1" Background="{DynamicResource Brush.AccentSoft}" CornerRadius="5" Margin="0,5,0,5" Cursor="Hand" MouseLeftButtonUp="Header_MouseLeftButtonUp">
-                  <TextBlock Text="时间轴" Foreground="{DynamicResource Brush.Accent}" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                <Border Grid.Column="1" Background="Transparent" BorderBrush="{DynamicResource Brush.ToolLine}" BorderThickness="1,0,0,0" Margin="0,8,0,8" Cursor="Hand" MouseLeftButtonUp="Header_MouseLeftButtonUp">
+                  <TextBlock Text="时间轴" Foreground="{DynamicResource Brush.ToolInk}" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                 </Border>
               </Grid>
             </Border>
@@ -242,7 +242,7 @@
 
           </Grid>
           <Grid x:Name="ToolHost" Visibility="Collapsed" ClipToBounds="True"/>
-          <Border Grid.Row="1" Margin="10,0" Padding="0,4,0,5" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Brush.Divider}">
+          <Border Grid.Row="1" Margin="10,0" Padding="0,2,0,2" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Brush.Divider}">
             <UniformGrid Columns="4" MaxWidth="420">
               <Button x:Name="JournalButton" Style="{StaticResource NoteSwitch}" Tag="M2,2 L11,2 11,12 2,12 Z M4,2 L4,12 M6,5 L9,5 M6,8 L8,8" Click="JournalClick" Content="日记"/>
               <Button x:Name="FocusButton" Style="{StaticResource NoteSwitch}" Tag="M6.5,3 A5,5 0 1 1 6.49,3 Z M5,1 L8,1 M6.5,5 L6.5,8 8.5,9" Click="FocusClick" Content="番茄钟"/>

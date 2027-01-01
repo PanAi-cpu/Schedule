@@ -167,13 +167,24 @@ public sealed class DayView : Grid
     internal static Button Button(string text, Action action, bool primary = false)
     {
         var b = new Button { Content = text, Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(4, 0, 0, 0), FontSize = 12, Cursor = Cursors.Hand }
-            .SR(Control.BackgroundProperty, primary ? "Brush.Accent" : "Brush.SegmentBg").SR(Control.ForegroundProperty, primary ? "Brush.OnAccent" : "Brush.Text");
-        var border = new FrameworkElementFactory(typeof(Border)); border.SetValue(Border.CornerRadiusProperty, new CornerRadius(5));
+            .SR(Control.ForegroundProperty, primary ? "Brush.ToolOnInk" : "Brush.TextSecondary");
+        if (primary) b.SR(Control.BackgroundProperty, "Brush.ToolInk");
+        else b.Background = Brushes.Transparent;
+        var border = new FrameworkElementFactory(typeof(Border)); border.SetValue(Border.CornerRadiusProperty, new CornerRadius(3));
         foreach (var pair in new[] { (Border.BackgroundProperty, "Background"), (Border.PaddingProperty, "Padding") })
             border.SetBinding(pair.Item1, new System.Windows.Data.Binding(pair.Item2) { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent) });
         border.AppendChild(new FrameworkElementFactory(typeof(ContentPresenter)));
         b.Template = new ControlTemplate(typeof(Button)) { VisualTree = border };
-        b.MouseEnter += (_, _) => b.Opacity = .8; b.MouseLeave += (_, _) => b.Opacity = 1;
+        b.MouseEnter += (_, _) =>
+        {
+            if (primary) b.Opacity = .85;
+            else b.SR(Control.BackgroundProperty, "Brush.Hover");
+        };
+        b.MouseLeave += (_, _) =>
+        {
+            if (primary) b.Opacity = 1;
+            else b.Background = Brushes.Transparent;
+        };
         b.Click += (_, _) => action(); return b;
     }
 

@@ -23,10 +23,12 @@ public partial class PanelWindow
         PinButton.ToolTip = _pinned ? "点击取消固定" : "固定后切换窗口仍保持展开";
         void Highlight(Button b, bool active)
         {
-            b.SR(BackgroundProperty, active ? "Brush.AccentSoft" : "Brush.SegmentBg");
-            b.SR(ForegroundProperty, active ? "Brush.Accent" : "Brush.TextSecondary");
+            b.BorderThickness = new Thickness(0, 0, 0, active && b != PinButton ? 2 : 0);
+            b.SR(ForegroundProperty, active ? "Brush.ToolInk" : "Brush.TextSecondary");
         }
+        Highlight(JournalButton, daily && notes.JournalVisible && !ToolHost.IsVisible);
         Highlight(PinButton, _pinned);
+        PinButton.FontWeight = _pinned ? FontWeights.SemiBold : FontWeights.Normal;
         Highlight(FocusButton, _timerView?.IsVisible == true);
         Highlight(PythonButton, _python?.Parent == ToolHost);
     }
@@ -51,7 +53,7 @@ public partial class PanelWindow
     {
         if (Tray == null) return;
         _timerView ??= new TimerView(_settings, Tray, CloseTool);
-        OpenTool(_timerView, 450, 416);
+        OpenTool(_timerView, 450, 388);
     }
 
     void PythonClick(object sender, RoutedEventArgs e)

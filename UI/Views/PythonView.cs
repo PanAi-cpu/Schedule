@@ -19,14 +19,14 @@ internal sealed class PythonView : DockPanel
         FontFamily = new FontFamily("Consolas"), FontSize = 15, Padding = new Thickness(12),
         BorderThickness = new Thickness(0), VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
         HorizontalScrollBarVisibility = ScrollBarVisibility.Auto
-    }.SR(Control.BackgroundProperty, "Brush.Paper").SR(Control.ForegroundProperty, "Brush.Text").SR(TextBox.CaretBrushProperty, "Brush.Accent");
+    }.SR(Control.BackgroundProperty, readOnly ? "Brush.Surface" : "Brush.CodePaper").SR(Control.ForegroundProperty, "Brush.Text").SR(TextBox.CaretBrushProperty, "Brush.Accent");
 
     public PythonView(Action leave, Action dock)
     {
         _leave = leave;
         _dock = dock;
         Margin = new Thickness(16);
-        var bar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
+        var bar = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 0, 0, 12) };
         SetDock(bar, Dock.Top);
         Children.Add(bar);
         bar.Children.Add(new TextBlock { Text = "Python", FontSize = 19, VerticalAlignment = VerticalAlignment.Center,
@@ -35,18 +35,32 @@ internal sealed class PythonView : DockPanel
         bar.Children.Add(_detach = DayView.Button("独立窗口", Detach));
         bar.Children.Add(_back = DayView.Button("返回", leave));
         bar.Children.Add(_pin = DayView.Button("固定", TogglePin));
+        DockPanel.SetDock(_run, Dock.Right);
+        DockPanel.SetDock(_detach, Dock.Right);
+        DockPanel.SetDock(_back, Dock.Right);
+        DockPanel.SetDock(_pin, Dock.Right);
         _pin.Visibility = Visibility.Collapsed;
-        var hint = new TextBlock { Text = "使用本机 Python 3，拥有当前用户权限。只运行可信代码，使用 print 输出，不支持交互输入。", FontSize = 12,
-            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) }.SR(TextBlock.ForegroundProperty, "Brush.TextSecondary");
-        SetDock(hint, Dock.Top);
+        var hint = new TextBlock { Text = "本机 Python 3  ·  以你的账户权限执行，仅运行可信代码。", FontSize = 12,
+            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 7, 0, 0) }.SR(TextBlock.ForegroundProperty, "Brush.TextSecondary");
+        SetDock(hint, Dock.Bottom);
         Children.Add(hint);
         var grid = new Grid();
         grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(2, GridUnitType.Star) });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.RowDefinitions.Add(new RowDefinition());
         grid.Children.Add(_editor);
-        _output.Margin = new Thickness(0, 8, 0, 0);
-        _output.Text = "运行结果将在这里显示";
-        Grid.SetRow(_output, 1);
+        var outputHeader = new Border
+        {
+            BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(10, 8, 0, 0),
+            Child = new TextBlock { Text = "输出", FontSize = 12, FontWeight = FontWeights.SemiBold }
+                .SR(TextBlock.ForegroundProperty, "Brush.TextSecondary")
+        }.SR(Border.BorderBrushProperty, "Brush.ToolLine");
+        Grid.SetRow(outputHeader, 1);
+        grid.Children.Add(outputHeader);
+        _output.Padding = new Thickness(10, 6, 10, 6);
+        _output.Text = "使用 print() 输出结果，不支持交互输入。";
+        _output.SR(Control.ForegroundProperty, "Brush.ToolInk");
+        Grid.SetRow(_output, 2);
         grid.Children.Add(_output);
         Children.Add(grid);
     }

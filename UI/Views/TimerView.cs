@@ -15,11 +15,12 @@ internal sealed class TimerView : ScrollViewer
     readonly TrayIcon _tray;
     readonly DispatcherTimer _tick = new();
     readonly TextBlock _error = Label("设置或统计未保存，请检查数据目录权限。", 12);
-    readonly TextBlock _clock = Label("", 52), _state = Label("", 14), _history = Label("", 13);
+    readonly TextBlock _clock = Label("", 58), _state = Label("", 12), _history = Label("", 13);
     readonly TextBox _focus = Input(), _rest = Input();
     readonly Button _start;
     readonly StackPanel _config = new();
     readonly List<Button> _modes = new();
+    readonly List<(Button Button, int Work, int RestMinutes)> _presets = new();
     readonly StackPanel _body = new();
     ProgressArcWindow? _ring;
     Image? _image;
@@ -38,8 +39,8 @@ internal sealed class TimerView : ScrollViewer
     static TextBox Input() => new TextBox
     {
         Width = 50, MaxLength = 3, TextAlignment = TextAlignment.Center, FontSize = 14,
-        BorderThickness = new Thickness(0), Padding = new Thickness(4)
-    }.SR(BackgroundProperty, "Brush.SegmentBg").SR(ForegroundProperty, "Brush.Text").SR(TextBox.CaretBrushProperty, "Brush.Accent");
+        BorderThickness = new Thickness(0,0,0,1), Padding = new Thickness(4)
+    }.SR(BorderBrushProperty, "Brush.ToolLine").SR(BackgroundProperty, "Brush.CodePaper").SR(ForegroundProperty, "Brush.Text").SR(TextBox.CaretBrushProperty, "Brush.Accent");
 
     static StackPanel Row(params UIElement[] controls)
     {
@@ -49,35 +50,66 @@ internal sealed class TimerView : ScrollViewer
         return row;
     }
 
+    static Grid Line(UIElement left, UIElement right)
+    {
+        var grid = new Grid { Margin = new Thickness(0, 2, 0, 2) };
+        left.SetValue(HorizontalAlignmentProperty, HorizontalAlignment.Left);
+        right.SetValue(HorizontalAlignmentProperty, HorizontalAlignment.Right);
+        grid.Children.Add(left);
+        grid.Children.Add(right);
+        return grid;
+    }
+
+    static Border Rule() => new Border { Height = 1, Margin = new Thickness(0, 6, 0, 6) }
+        .SR(Border.BackgroundProperty, "Brush.ToolLine");
+
+    static void Select(Button button, bool selected)
+    {
+        button.SR(ForegroundProperty, selected ? "Brush.ToolInk" : "Brush.TextSecondary");
+        button.FontWeight = selected ? FontWeights.Bold : FontWeights.Normal;
+        button.Content = (selected ? "✓  " : "\u2003  ") + button.Tag;
+    }
+
     public TimerView(AppSettings settings, TrayIcon tray, Action back)
     {
         _settings = settings;
         _tray = tray;
         Content = _body;
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
-        _body.Margin = new Thickness(12);
+        _body.Margin = new Thickness(22, 12, 22, 8);
         var title = Label("番茄钟", 18);
         title.FontWeight = FontWeights.SemiBold;
-        _body.Children.Add(Row(title, DayView.Button("返回", back)));
-        _body.Children.Add(_state);
-        _clock.SR(TextBlock.ForegroundProperty, "Brush.Accent");
-        _clock.FontWeight = FontWeights.SemiBold;
-        _body.Children.Add(_clock);
+        _body.Children.Add(Line(Row(title, _state), DayView.Button("返回", back)));
+        _state.Margin = new Thickness(10, 3, 0, 0);
+        _state.SR(TextBlock.ForegroundProperty, "Brush.TextSecondary");
+        _clock.FontFamily = new FontFamily("Segoe UI");
+        _clock.FontWeight = FontWeights.Light;
+        System.Windows.Documents.Typography.SetNumeralAlignment(_clock, FontNumeralAlignment.Tabular);
         _start = DayView.Button("开始专注", Toggle, true);
-        _body.Children.Add(Row(_start, DayView.Button("重置", Reset)));
+        _start.Padding = new Thickness(18, 8, 18, 8);
+        var actions = Row(DayView.Button("重置", Reset), _start);
+        actions.VerticalAlignment = VerticalAlignment.Center;
+        _body.Children.Add(Line(_clock, actions));
+        _body.Children.Add(Rule());
         _body.Children.Add(_config);
-        Button Preset(int work, int rest) => DayView.Button($"{work} / {rest}", () =>
+        Button Preset(int work, int rest)
         {
-            _focus.Text = work.ToString();
-            _rest.Text = rest.ToString();
-        });
-        _config.Children.Add(Row(Preset(15, 3), Preset(25, 5), Preset(50, 10)));
-        _config.Children.Add(Row(Label("专注"), _focus, Label("分钟     休息"), _rest, Label("分钟")));
+            var b = DayView.Button($"{work} / {rest}", () =>
+            {
+                _focus.Text = work.ToString();
+                _rest.Text = rest.ToString();
+            });
+            b.Tag = b.Content;
+            b.ToolTip = $"专注 {work} 分钟，休息 {rest} 分钟";
+            _presets.Add((b, work, rest));
+            return b;
+        }
+        _config.Children.Add(Line(Label("常用时长"), Row(Preset(15, 3), Preset(25, 5), Preset(50, 10))));
+        _config.Children.Add(Line(Label("自定义"), Row(Label("专注"), _focus, Label("分      休息"), _rest, Label("分"))));
         _focus.Text = settings.FocusMinutes.ToString();
         _rest.Text = settings.BreakMinutes.ToString();
         _focus.TextChanged += (_, _) => Preview();
         _rest.TextChanged += (_, _) => Preview();
-        _body.Children.Add(Label("收起面板后", 12).SR(TextBlock.ForegroundProperty, "Brush.TextSecondary"));
         foreach (string name in new[] { "仅提醒", "左上角圆环", "托盘进度" })
         {
             int index = _modes.Count;
@@ -88,10 +120,12 @@ internal sealed class TimerView : ScrollViewer
                 _lastStep = -1;
                 Refresh();
             }));
+            _modes[index].Tag = name;
         }
-        _body.Children.Add(Row(_modes.ToArray()));
-        _body.Children.Add(Row(DayView.Button("前一天", () => { _date = _date.AddDays(-1); History(); }),
-            _history, DayView.Button("今天", () => { _date = DateTime.Today; History(); })));
+        _body.Children.Add(Line(Label("收起后"), Row(_modes.ToArray())));
+        _body.Children.Add(Rule());
+        _body.Children.Add(Line(_history, Row(DayView.Button("前一天", () => { _date = _date.AddDays(-1); History(); }),
+            DayView.Button("今天", () => { _date = DateTime.Today; History(); }))));
         _error.Visibility = Visibility.Collapsed;
         _body.Children.Add(_error);
         _tick.Tick += (_, _) => Refresh();
@@ -118,6 +152,8 @@ internal sealed class TimerView : ScrollViewer
     void Preview()
     {
         if (_running || _paused) return;
+        foreach (var (button, work, rest) in _presets)
+            Select(button, _focus.Text == work.ToString() && _rest.Text == rest.ToString());
         _clock.Text = int.TryParse((_break ? _rest : _focus).Text, out int value) && value is > 0 and <= 180
             ? $"{value:00}:00" : "--:--";
     }
@@ -184,7 +220,7 @@ internal sealed class TimerView : ScrollViewer
         _config.IsEnabled = !_running && !_paused;
         _config.Opacity = _config.IsEnabled ? 1 : .6;
         _start.Content = _running ? "暂停" : _paused ? "继续" : _break ? "开始休息" : "开始专注";
-        _state.Text = (_break ? "休息" : "专注") + (_paused ? "已暂停" : _running ? "中" : "准备就绪");
+        _state.Text = _paused ? "已暂停" : _running ? (_break ? "休息中" : "专注中") : (_break ? "准备休息" : "准备专注");
         if (!_running && !_paused) Preview();
         else
         {
@@ -193,8 +229,7 @@ internal sealed class TimerView : ScrollViewer
         }
         for (int i = 0; i < _modes.Count; i++)
         {
-            _modes[i].SR(BackgroundProperty, i == _settings.FocusDisplay ? "Brush.AccentSoft" : "Brush.SegmentBg");
-            _modes[i].SR(ForegroundProperty, i == _settings.FocusDisplay ? "Brush.Accent" : "Brush.Text");
+            Select(_modes[i], i == _settings.FocusDisplay);
         }
         int mode = _running && !IsVisible ? _settings.FocusDisplay : 0;
         double duration = (_break ? _settings.BreakMinutes : _settings.FocusMinutes) * 60;

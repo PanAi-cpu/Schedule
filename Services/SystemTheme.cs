@@ -59,6 +59,11 @@ public static class SystemTheme
         var res = Application.Current.Resources;
         var onAccent = Lum(accent) > 0.58 ? Color.FromRgb(0x14, 0x14, 0x18) : Colors.White;
 
+        // 用较低饱和度区分工具操作和日程本身的系统强调色。
+        Put(res, "Brush.ToolInk", dark ? Mix(C(0x98, 0xD2, 0xC8), accent, .16) : Mix(C(0x14, 0x60, 0x5C), accent, .12));
+        Put(res, "Brush.ToolOnInk", dark ? C(0x11, 0x24, 0x27) : Colors.White);
+        Put(res, "Brush.ToolLine", dark ? C(0x3A, 0x40, 0x43) : C(0xDA, 0xDF, 0xDE));
+        Put(res, "Brush.CodePaper", dark ? C(0x18, 0x1B, 0x1D) : C(0xFA, 0xFB, 0xFA));
         if (!dark)
         {
             var text = C(0x1C, 0x1C, 0x1E);
@@ -67,8 +72,8 @@ public static class SystemTheme
             Put(res, "Brush.GridLine", C(0xCE, 0xD4, 0xDD));
             Put(res, "Brush.Hour", C(0x44, 0x50, 0x62));
             Put(res, "Brush.Text", text);
-            Put(res, "Brush.TextSecondary", C(0x6B, 0x6B, 0x73));
-            Put(res, "Brush.TextTertiary", C(0x9C, 0x9C, 0xA4));
+            Put(res, "Brush.TextSecondary", C(0x59, 0x63, 0x66));
+            Put(res, "Brush.TextTertiary", C(0x72, 0x7B, 0x7D));
             Put(res, "Brush.Done", C(0xA6, 0xA6, 0xAD));
             Put(res, "Brush.Accent", accent);
             Put(res, "Brush.OnAccent", onAccent);
@@ -92,13 +97,13 @@ public static class SystemTheme
         }
         else
         {
-            Put(res, "Brush.Surface", A(0xF2, 0x1E, 0x1F, 0x23));
+            Put(res, "Brush.Surface", A(0xF2, 0x20, 0x23, 0x25));
             Put(res, "Brush.Paper", C(0x27, 0x29, 0x30));
             Put(res, "Brush.GridLine", C(0x4A, 0x4E, 0x58));
             Put(res, "Brush.Hour", C(0xC4, 0xCC, 0xDB));
             Put(res, "Brush.Text", C(0xF1, 0xF1, 0xF4));
-            Put(res, "Brush.TextSecondary", C(0xA6, 0xA6, 0xB0));
-            Put(res, "Brush.TextTertiary", C(0x75, 0x75, 0x7F));
+            Put(res, "Brush.TextSecondary", C(0xB1, 0xB9, 0xBC));
+            Put(res, "Brush.TextTertiary", C(0x92, 0x9B, 0x9E));
             Put(res, "Brush.Done", C(0x6F, 0x6F, 0x79));
             Put(res, "Brush.Accent", accent);
             Put(res, "Brush.OnAccent", onAccent);
