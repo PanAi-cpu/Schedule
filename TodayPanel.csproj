@@ -11,7 +11,7 @@
     <AssemblyName>TodayPanel</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
-    <Version>1.3.1</Version>
+    <Version>1.3.2</Version>
     <Product>今日日程</Product>
     <AssemblyTitle>今日日程</AssemblyTitle>
     <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
@@ -32,4 +32,21 @@
     <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Update="COPYRIGHT.txt" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- 使用实际解析到的运行时包，避免 SDK 升级后仍分发旧版许可。 -->
+  <Target Name="IncludeRuntimeNotices" AfterTargets="Publish" Condition="'$(SelfContained)' == 'true'">
+    <Copy SourceFiles="%(ResolvedRuntimePack.PackageDirectory)/LICENSE.TXT"
+          DestinationFiles="$(PublishDir)/licenses/dotnet-LICENSE.txt"
+          Condition="Exists('%(ResolvedRuntimePack.PackageDirectory)/LICENSE.TXT')" />
+    <Copy SourceFiles="%(ResolvedRuntimePack.PackageDirectory)/LICENSE"
+          DestinationFiles="$(PublishDir)/licenses/desktop-LICENSE.txt"
+          Condition="Exists('%(ResolvedRuntimePack.PackageDirectory)/LICENSE')" />
+    <Copy SourceFiles="%(ResolvedRuntimePack.PackageDirectory)/THIRD-PARTY-NOTICES.TXT"
+          DestinationFiles="$(PublishDir)/licenses/dotnet-THIRD-PARTY-NOTICES.txt"
+          Condition="Exists('%(ResolvedRuntimePack.PackageDirectory)/THIRD-PARTY-NOTICES.TXT')" />
+    <Error Condition="!Exists('$(PublishDir)/licenses/dotnet-LICENSE.txt') Or !Exists('$(PublishDir)/licenses/desktop-LICENSE.txt') Or !Exists('$(PublishDir)/licenses/dotnet-THIRD-PARTY-NOTICES.txt')" Text="Missing runtime license or third-party notices." />
+  </Target>
 </Project>

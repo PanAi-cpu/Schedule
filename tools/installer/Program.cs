@@ -152,7 +152,20 @@ sealed class SetupForm : Form
         _autoStart.Checked = _wasAutoStart;
         Option(_start, "安装完成后立即运行", 252);
         _start.Left = 535;
-        Controls.AddRange([new Landscape(246, 420), _heading, _status,
+        var copyright = typeof(Program).Assembly.GetCustomAttribute<AssemblyCopyrightAttribute>()!.Copyright;
+        var notice = Wizard.Caption(copyright, 281, 294, 9);
+        var details = new LinkLabel
+        {
+            Text = "版权说明", Location = new Point(694, 293), AutoSize = true,
+            LinkColor = Wizard.Teal, ActiveLinkColor = Wizard.Ink, LinkBehavior = LinkBehavior.HoverUnderline
+        };
+        details.LinkClicked += (_, _) =>
+        {
+            using var stream = typeof(Program).Assembly.GetManifestResourceStream("COPYRIGHT.txt")!;
+            using var reader = new StreamReader(stream);
+            MessageBox.Show(this, reader.ReadToEnd(), "版权与第三方组件", MessageBoxButtons.OK);
+        };
+        Controls.AddRange([notice, details, new Landscape(246, 420), _heading, _status,
             Wizard.Caption("安装位置", 280, 101, 10, true), field, _browse,
             Wizard.Caption("安装选项", 280, 185, 10, true), _desktop, _startMenu, _autoStart, _start,
             new Panel { Bounds = new Rectangle(284, 329, 500, 1), BackColor = Color.FromArgb(224, 234, 236) },

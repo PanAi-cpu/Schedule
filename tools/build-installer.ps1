@@ -13,6 +13,10 @@ if (-not (Test-Path -LiteralPath $pubExe)) {
     throw "publish\TodayPanel.exe not found. Run: dotnet publish -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true -o publish"
 }
 
+foreach ($required in 'COPYRIGHT.txt','licenses/dotnet-LICENSE.txt','licenses/desktop-LICENSE.txt','licenses/dotnet-THIRD-PARTY-NOTICES.txt') {
+    if (-not (Test-Path -LiteralPath (Join-Path $pub $required) -PathType Leaf)) { throw "Missing notice: $required" }
+}
+
 $src = Join-Path $proj 'tools\installer'
 $payload = Join-Path $src 'payload.zip'
 if (Test-Path -LiteralPath $payload) { Remove-Item -LiteralPath $payload -Force }
